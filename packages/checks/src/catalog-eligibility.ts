@@ -1,5 +1,5 @@
 import type { Check, CheckContext } from "./types.js";
-import { blockOf, blockedResult, fetchText, isPasswordPage, type Block, type Fetched } from "./util/http.js";
+import { blockOf, blockedResult, fetchText, isPasswordPage, unscoredResult, type Block, type Fetched } from "./util/http.js";
 import { fetchHome } from "./util/home.js";
 import { passwordStateOf, storefrontPassword, type PasswordState } from "./util/permalink.js";
 import { loadUcp } from "./util/ucp.js";
@@ -140,8 +140,16 @@ export const catalogEligibilityCheck: Check = {
     // Without the profile, the Shopify store behind a headless storefront is
     // unknown: its password and policies can't be checked.
     if (ucp.kind === "blocked" && brandState.state !== "password") return blockedResult(ucp.block);
-    const shopOrigin =
-      ucp.kind === "ok" && ucp.profile.permalinkEndpoint ? new URL(ucp.profile.permalinkEndpoint).origin : null;
+    const endpoint = ucp.kind === "ok" ? ucp.profile.permalinkEndpoint : undefined;
+    let shopOrigin: string | null = null;
+    if (endpoint) {
+      try {
+        const shop = new URL(endpoint);
+        if (/^https?:$/.test(shop.protocol)) shopOrigin = shop.origin;
+      } catch {
+        // An invalid advertised URL doesn't identify a Shopify store.
+      }
+    }
     const origins = [brandOrigin, ...(shopOrigin && shopOrigin !== brandOrigin ? [shopOrigin] : [])];
 
     const states: Array<[string, PasswordState]> = [[brandOrigin, brandState]];
@@ -152,8 +160,8 @@ export const catalogEligibilityCheck: Check = {
     const policies: PolicyResult[] = [];
     for (const policy of REQUIRED_POLICIES) policies.push(await findPolicy(ctx, origins, policy));
     const found = policies.filter((p) => p.foundAt);
-    // Not found, and every origin answered: missing. Not found but blocked somewhere: unknown.
-    const missing = policies.filter((p) => !p.foundAt && !p.block);
+    // Only call a policy missing if the profile identified the shop and every origin answered.
+    const missing = shopOrigin ? policies.filter((p) => !p.foundAt && !p.block) : [];
     const unknown = policies.filter((p) => !p.foundAt && p.block);
     const evidence = {
       passwordAt,
@@ -165,8 +173,21 @@ export const catalogEligibilityCheck: Check = {
     // Agents need all three policies and no password. A password page or a
     // missing policy fails the check whatever couldn't be checked; otherwise
     // anything unknown leaves it unscored.
-    if (passwordAt.length === 0 && missing.length === 0 && (unknown.length > 0 || passwordUnknown.length > 0)) {
-      return blockedResult((passwordUnknown[0]?.block ?? unknown[0]!.block)!, evidence);
+    const unknownShop = !shopOrigin && found.length !== policies.length;
+    const shopDetail = "Couldn't check the Shopify store behind the storefront: the UCP profile didn't give a shop address for checking its policies.";
+    if (passwordAt.length === 0 && missing.length === 0) {
+      const block = passwordUnknown[0]?.block ?? unknown[0]?.block;
+      if (block) {
+        const result = blockedResult(block, evidence);
+        if (unknownShop) result.detail += ` ${shopDetail}`;
+        return result;
+      }
+      if (unknownShop) return unscoredResult(
+        "no-sample",
+        `${shopDetail} This check is left out of the score.`,
+        "Check Settings > Policies in Shopify admin to confirm all three policies are published.",
+        evidence,
+      );
     }
     const score = passwordAt.length > 0 ? 0 : missing.length === 0 ? 100 : found.length * 25;
     const labels = (list: PolicyResult[]) => list.map((p) => p.label).join(", ");
@@ -176,7 +197,7 @@ export const catalogEligibilityCheck: Check = {
         : passwordUnknown.length > 0
           ? `Couldn't check ${passwordUnknown.map((p) => p.origin).join(" and ")} for a storefront password.`
           : "No storefront password.",
-      ...(missing.length === 0 && unknown.length === 0
+      ...(found.length === policies.length
         ? ["Terms of service, privacy and refund policies are published."]
         : []),
       ...(missing.length > 0

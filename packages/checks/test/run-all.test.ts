@@ -3,14 +3,16 @@ import { allChecks, runAll } from "../src/index.js";
 import { ctxFor, fixture } from "./helpers/mock-fetch.js";
 
 describe("runAll", () => {
-  it("requests each URL once per scan, sharing responses between checks", async () => {
+  it("shares the sitemap declared in robots.txt with the product checks when /sitemap.xml is missing", async () => {
     const calls: string[] = [];
     const results = await runAll(
       ctxFor(
         {
           "/": "<html><head><title>Store</title></head><body></body></html>",
-          "/robots.txt": fixture("robots-txt", "shopify-default.txt"),
-          "/sitemap.xml": fixture("cart-permalink", "sitemap.xml"),
+          // Trimmed live shape: a 404 HTML page at the default path and seven declared sitemaps.
+          "/robots.txt": fixture("robots-txt", "declared-sitemaps.txt"),
+          "/sitemap.xml": { status: 404, body: "<!DOCTYPE html><html lang=\"en\"><title>Store</title></html>" },
+          "/products-sitemap.xml": fixture("product-jsonld", "sitemap-declared.xml"),
           "/products/wool-runner": fixture("cart-permalink", "pdp-hydrogen.html"),
           "/cart/50283605098803:1": { body: "", status: 302, headers: { location: "/checkouts/cn/x" } },
         },
@@ -19,6 +21,12 @@ describe("runAll", () => {
       ),
     );
     expect(results).toHaveLength(allChecks.length);
+    const sitemap = results.find((r) => r.id === "sitemap-xml");
+    expect(sitemap).toMatchObject({ passed: true, score: 100 });
+    expect(sitemap?.detail).toMatch(/\/sitemap\.xml.*404.*robots\.txt/i);
+    expect(results.find((r) => r.id === "product-jsonld")?.evidence).toMatchObject({
+      sampledPdp: "https://example.com/products/wool-runner",
+    });
     const repeated = calls.filter((c, i) => calls.indexOf(c) !== i);
     expect(repeated).toEqual([]);
     expect(calls.filter((c) => c === "https://example.com/products/wool-runner")).toHaveLength(1);

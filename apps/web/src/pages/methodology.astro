@@ -7,6 +7,16 @@ import { scored, emerging } from "../lib/methodology";
 
 const changelog = [
   {
+    version: "v2.2, Dec 2026",
+    items: [
+      "We check /sitemap.xml first. If it's missing or invalid, a valid sitemap listed in robots.txt counts instead.",
+      "We follow nested sitemap indexes. In a sitemap named for products, a product page can use any path.",
+      "We try up to three product URLs to find a page that loads. We stop if the store blocks the request.",
+      "If we can't sample a product page, three checks are left out of the score: product structured data, variant offers, and Open Graph and Twitter cards.",
+      "Without a shop address in the UCP profile, a password page still fails Shopify Catalog eligibility. An open storefront with all three required policies passes. Otherwise the check is left out of the score.",
+    ],
+  },
+  {
     version: "v2.1, Dec 2026",
     items: [
       "A storefront password counts once, in Shopify Catalog eligibility. When the Shopify store your UCP profile hands carts to shows a password page, the checks that only reach that page, such as the cart permalink, the /buy part of Headless storefront wiring and the MCP server card, say they couldn't check it and are left out of the score.",
@@ -38,10 +48,10 @@ const changelog = [
   lcpFont="body"
   breadcrumbs={[{ name: "Methodology", path: "/methodology" }]}
   title="Methodology | Agent Ready"
-  description="How Agent Ready scores a store for AI shopping agents: every check, why it matters and its source. Methodology v2.1, Dec 2026."
+  description="How Agent Ready scores a store for AI shopping agents: every check, why it matters and its source. Methodology v2.2, Dec 2026."
 >
   <PageHero>
-    <Eyebrow label="Methodology v2.1, Dec 2026" />
+    <Eyebrow label="Methodology v2.2, Dec 2026" />
     <h1 class="mt-6 text-[36px] tracking-[-0.02em] md:text-5xl">How Agent Ready scores a store</h1>
     <p class="mt-4 text-lg text-ink-muted">
       Every scored check, why it matters to AI shopping agents, and the source it is based on.
@@ -62,6 +72,11 @@ const changelog = [
           blocked the request, the request failed, or there was nothing to test with. The result says why. If
           less than half of the score could be checked, the result is marked partial and isn't ranked on the
           leaderboard.
+        </li>
+        <li>
+          Product checks share a sample. We look through at most eight sitemap files and try up to three
+          product URLs. If no page loads, we leave Product structured data, Variants, pricing and
+          availability, and Open Graph and Twitter cards out of the score.
         </li>
         <li>
           A storefront password counts once, in Shopify Catalog eligibility. When the Shopify store your UCP profile

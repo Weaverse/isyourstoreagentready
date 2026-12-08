@@ -1,5 +1,5 @@
 import type { Check } from "./types.js";
-import { samplePdp } from "./util/pdp.js";
+import { noProductSample, samplePdp } from "./util/pdp.js";
 import { blockedResult } from "./util/http.js";
 import { findProduct, offersOf, variantsOf } from "./util/jsonld.js";
 
@@ -21,15 +21,7 @@ export const productVariantsCheck: Check = {
   async run(ctx) {
     const pdp = await samplePdp(ctx);
     if (pdp.kind === "blocked") return blockedResult(pdp.block);
-    if (pdp.kind === "missing") {
-      return {
-        passed: false,
-        score: 0,
-        detail: `Couldn't sample a product page to inspect variants: ${pdp.detail}.`,
-        fixHint:
-          "Ensure your sitemap exposes product URLs and that each product page renders Product JSON-LD with offers.",
-      };
-    }
+    if (pdp.kind === "missing") return noProductSample(pdp.detail);
 
     const product = findProduct(pdp.html);
     if (!product) {

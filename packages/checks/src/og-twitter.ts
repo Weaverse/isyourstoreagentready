@@ -1,5 +1,5 @@
 import type { Check } from "./types.js";
-import { samplePdp } from "./util/pdp.js";
+import { noProductSample, samplePdp } from "./util/pdp.js";
 import { blockedResult } from "./util/http.js";
 import { metaByName } from "./util/meta.js";
 
@@ -19,15 +19,7 @@ export const ogTwitterCheck: Check = {
   async run(ctx) {
     const pdp = await samplePdp(ctx);
     if (pdp.kind === "blocked") return blockedResult(pdp.block);
-    if (pdp.kind === "missing") {
-      return {
-        passed: false,
-        score: 0,
-        detail: `Couldn't sample a product page to inspect social meta tags: ${pdp.detail}.`,
-        fixHint:
-          "Ensure your sitemap exposes product URLs so social and agent crawlers can find them.",
-      };
-    }
+    if (pdp.kind === "missing") return noProductSample(pdp.detail);
 
     const og = Object.fromEntries(
       OG_FIELDS.map((f) => [f, metaByName(pdp.html, f)]),

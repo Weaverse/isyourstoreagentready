@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>https://example.com/sitemap/en-us/products.xml</loc></sitemap>
+  <sitemap><loc>https://example.com/sitemap/en-us/collections.xml</loc></sitemap>
+  <sitemap><loc>https://example.com/sitemap/en-ca/products.xml</loc></sitemap>
+</sitemapindex>

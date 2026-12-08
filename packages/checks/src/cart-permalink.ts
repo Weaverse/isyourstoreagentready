@@ -55,7 +55,7 @@ export const cartPermalinkCheck: Check = {
       return unscoredResult(
         "no-sample",
         `Couldn't check: ${variant.detail}, so there was nothing to build a cart link with. This check is left out of the score.`,
-        "List your products in /sitemap.xml and expose variant IDs on product pages (for example the offer URL with ?variant= in Product JSON-LD) so agents can build cart links.",
+        "List your products in a sitemap and expose variant IDs on product pages (for example the offer URL with ?variant= in Product JSON-LD) so agents can build cart links.",
         variant.pdpUrl ? { sampledPdp: variant.pdpUrl } : undefined,
       );
     }
