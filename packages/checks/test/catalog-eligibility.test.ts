@@ -18,6 +18,8 @@ const policies: RouteMap = {
   "/en-us/policies/refund-policy": page("policy-hydrogen.html"),
 };
 
+const shopProfile = { body: fixture("ucp-profile", "profile-shopify-2026-08-25.json") };
+
 describe("catalog-eligibility check", () => {
   it("passes when all three policy pages are published and there is no password", async () => {
     const r = await runCheck(catalogEligibilityCheck, ctxFor({ "/": page("home-shopify-theme.html"), ...policies }));
@@ -41,8 +43,10 @@ describe("catalog-eligibility check", () => {
       "/policies/refund-policy": toHome,
     };
     const alone = await runCheck(catalogEligibilityCheck, ctxFor(brand));
-    expect(alone.score).toBe(0);
-    expect(alone.detail).toMatch(/Missing: terms of service, privacy policy, refund policy/);
+    // Synthetic edge: the storefront redirects policy paths home and advertises no shop origin.
+    expect(alone.unscored).toBe("no-sample");
+    expect(alone.detail).toMatch(/couldn't check the Shopify store behind the storefront/i);
+    expect(alone.detail).not.toMatch(/missing:/i);
 
     const calls: string[] = [];
     const headless = await runCheck(
@@ -90,6 +94,7 @@ describe("catalog-eligibility check", () => {
       catalogEligibilityCheck,
       ctxFor({
         "/": page("home-shopify-theme.html"),
+        "/.well-known/ucp": shopProfile,
         "/policies/terms-of-service": moved("/pages/terms-and-conditions"),
         "/pages/terms-and-conditions": page("own-page-terms.html"),
         "/policies/privacy-policy": moved("https://www.example.com/pages/privacy-notice"),
@@ -121,6 +126,7 @@ describe("catalog-eligibility check", () => {
       catalogEligibilityCheck,
       ctxFor({
         "/": page("home-shopify-theme.html"),
+        "/.well-known/ucp": shopProfile,
         "/policies/terms-of-service": moved("/pages/terms-and-conditions"),
         "/pages/terms-and-conditions": page("own-page-terms.html"),
         // The terms page names neither refunds nor returns.
@@ -158,6 +164,7 @@ describe("catalog-eligibility check", () => {
       catalogEligibilityCheck,
       ctxFor({
         "/": page("home-shopify-theme.html"),
+        "/.well-known/ucp": shopProfile,
         ...policies,
         "/policies/refund-policy": page("not-found-shopify-theme.html"),
       }),
@@ -247,7 +254,7 @@ describe("catalog-eligibility check", () => {
 
   it("fails when a required policy is missing and names it", async () => {
     const { "/policies/refund-policy": _refund, ...twoPolicies } = policies;
-    const r = await runCheck(catalogEligibilityCheck, ctxFor({ "/": page("home-shopify-theme.html"), ...twoPolicies }));
+    const r = await runCheck(catalogEligibilityCheck, ctxFor({ "/": page("home-shopify-theme.html"), "/.well-known/ucp": shopProfile, ...twoPolicies }));
     expect(r.passed).toBe(false);
     expect(r.score).toBe(50);
     expect(r.fixHint).toMatch(/refund policy/);

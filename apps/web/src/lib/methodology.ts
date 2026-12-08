@@ -58,7 +58,7 @@ const src = {
     label: "Shopify Help Center: Shopify Catalog requirements",
     href: "https://help.shopify.com/en/manual/shopify-catalog/requirements",
   },
-  sitemaps: { label: "Sitemaps protocol", href: "https://www.sitemaps.org/protocol.html" },
+  sitemaps: { label: "Sitemaps protocol: informing search engine crawlers", href: "https://www.sitemaps.org/protocol.html#informing" },
   agentsMd: {
     label: "Shopify: llms.txt, llms-full.txt and agents.md",
     href: "https://shopify.dev/changelog/posts/customize-llmstxt-llms-fulltxt-and-agentsmd",
@@ -164,7 +164,7 @@ export const scored: Item[] = [
     name: "Shopify Catalog eligibility",
     weight: "Important (2)",
     checks:
-      "Whether the terms of service, privacy and refund policies are published at /policies/{handle}, on your domain or on the Shopify store your UCP profile hands carts to, and whether a storefront password page stands in the way. A redirect from /policies/{handle} to your own page for the policy counts when it stays on your site and the page's title or heading names the policy.",
+      "We look for a storefront password and for terms of service, privacy and refund policies on your storefront and the Shopify store named in your UCP profile. A policy link can redirect to a page on your site if its title or heading names the policy. Without a shop address, a password still fails and all three published policies still pass on an open storefront. Otherwise we leave the check out of the score.",
     why: "Shopify's AI channels, such as ChatGPT, require all three policies, and Shopify Catalog, which supplies their products, leaves out products behind a storefront password.",
     sources: [src.catalog, src.catalogRequirements],
   },
@@ -172,7 +172,7 @@ export const scored: Item[] = [
     id: "sitemap-xml",
     name: "sitemap.xml",
     weight: "Important (2)",
-    checks: "Whether /sitemap.xml is a valid XML sitemap. The scanner also uses it to pick a product page to check.",
+    checks: "We look for an XML sitemap at /sitemap.xml first, then at the URLs listed in robots.txt if needed. In a product sitemap, product pages can use any path. In other sitemaps we look for /product/ or /products/ paths, following indexes to find them.",
     why: "Agents and crawlers find product URLs through the sitemap, and Shopify's agents.md points agents to it.",
     sources: [src.sitemaps, src.agentsMd],
   },

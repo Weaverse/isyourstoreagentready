@@ -1,0 +1,8 @@
+User-agent: *
+Sitemap: https://example.com/products-sitemap.xml
+Sitemap: https://example.com/collections-sitemap.xml
+Sitemap: https://example.com/bundles-sitemap.xml
+Sitemap: https://example.com/pages-sitemap.xml
+Sitemap: https://example.com/general-sitemap.xml
+Sitemap: https://example.com/blog-posts-sitemap.xml
+Sitemap: https://example.com/answers-sitemap.xml

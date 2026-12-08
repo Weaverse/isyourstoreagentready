@@ -58,7 +58,7 @@ A 429 also sends `Retry-After` with the same number of seconds. Browsers hide th
   "scannedAt": "2026-05-21T00:00:00.000Z",
   "meta": {
     "apiVersion": "0.3.0",
-    "methodology": "v2.1",
+    "methodology": "v2.2",
     "checksCovered": 18,
     "checksTotal": 18,
     "limitedCoverage": false,
@@ -112,7 +112,7 @@ A 429 also sends `Retry-After` with the same number of seconds. Browsers hide th
 }
 ```
 
-`meta.methodology` is the scoring methodology (`"v2.1"` since Dec 2026, after `"v2"` earlier that month; absent on older stored scans, which used v1). `score.total` counts scored checks; `score.unscored` counts checks left out (see below). Checks with severity `info` (emerging protocols) are in `results` but never in any score or count. `score.categories` lists only categories with at least one scored check. `score.incomplete` is true when less than half of the possible weight could be scored; such scans are returned and cached but not written to the leaderboard, badge or OG image.
+`meta.methodology` is the scoring methodology (`"v2.2"` for new scans; earlier December 2026 scans used `"v2.1"` or `"v2"`, and v1 scans have no methodology field). `score.total` counts scored checks; `score.unscored` counts checks left out (see below). Checks with severity `info` (emerging protocols) are in `results` but never in any score or count. `score.categories` lists only categories with at least one scored check. `score.incomplete` is true when less than half of the possible weight could be scored; such scans are returned and cached but not written to the leaderboard, badge or OG image.
 
 ### Per-check result schema
 
@@ -133,6 +133,8 @@ A 429 also sends `Retry-After` with the same number of seconds. Browsers hide th
 ```
 
 `unscored` is set when the scanner couldn't evaluate the check, so it says nothing about the store: the store answered HTTP 429 (or 503 with `Retry-After`), refused with 401/403 or a bot challenge page, the request failed or timed out, there was nothing to test with (for example no product variant), the signal only appears after the page's JavaScript runs (`runtime-only`), the Shopify store behind the storefront shows a password page that Shopify Catalog eligibility counts (`password`; a storefront password counts once, there), or the check itself threw. Unscored results have `passed: false` and `score: 0` but are left out of every total. A 401/403 whose body is JSON is the store's own answer (for example Hydrogen's `{"error":"Shopify UCP profile unavailable"}`) and is judged normally.
+
+In v2.2 the three product-data checks return `unscored: "no-sample"` when no product page can be sampled. The sitemap check still reports whether it found a valid sitemap, including one declared in robots.txt. Shopify Catalog eligibility also uses `no-sample` when the storefront doesn't serve all three policies and the UCP profile gives no shop address to check. A known password still fails and blocked requests keep their existing reasons.
 
 ---
 
