@@ -7,6 +7,16 @@ import { scored, emerging } from "../lib/methodology";
 
 const changelog = [
   {
+    version: "v2.2, Dec 2026",
+    items: [
+      "We check /sitemap.xml first. If it's missing or invalid, a valid sitemap listed in robots.txt counts instead.",
+      "We follow nested sitemap indexes. In a sitemap named for products, a product page can use any path.",
+      "We try up to three product URLs to find a page that loads. We stop if the store blocks the request.",
+      "If we can't sample a product page, three checks are left out of the score: product structured data, variant offers, and Open Graph and Twitter cards.",
+      "Without a shop address in the UCP profile, a password page still fails Shopify Catalog eligibility. An open storefront with all three required policies passes. Otherwise the check is left out of the score.",
+    ],
+  },
+  {
     version: "v2.1, Dec 2026",
     items: [
       "A storefront password counts once, in Shopify Catalog eligibility. When the Shopify store your UCP profile hands carts to shows a password page, the checks that only reach that page, such as the cart permalink, the /buy part of Headless storefront wiring and the MCP server card, say they couldn't check it and are left out of the score.",
