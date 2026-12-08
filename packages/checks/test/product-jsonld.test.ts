@@ -9,16 +9,16 @@ import { ctxFor, fixture } from "./helpers/mock-fetch.js";
 const sitemap = () => fixture("product-jsonld", "sitemap.xml");
 
 describe("product-jsonld check", () => {
-  it("scores 90 for the four required fields plus a SKU", async () => {
-    const r = await runCheck(
-      productJsonLdCheck,
-      ctxFor({
-        "/sitemap.xml": fixture("product-jsonld", "sitemap-index.xml"),
-        "/sitemap_products_1.xml": sitemap(),
-        "/": "<html><title>Store</title></html>",
-        "/products/blue-shirt": fixture("product-jsonld", "pdp-pass.html"),
-      }),
-    );
+  it("accepts sitemap doctypes and scores 90 for the four required fields plus a SKU", async () => {
+    // Synthetic prologs on the captured index and product sitemap.
+    const ctx = ctxFor({
+      "/sitemap.xml": fixture("product-jsonld", "sitemap-index.xml").replace("?>", "?>\n<!DOCTYPE sitemapindex>"),
+      "/sitemap_products_1.xml": sitemap().replace("?>", "?>\n<!DOCTYPE urlset [<!ELEMENT urlset (url*)>]>"),
+      "/": "<html><title>Store</title></html>",
+      "/products/blue-shirt": fixture("product-jsonld", "pdp-pass.html"),
+    });
+    expect((await runCheck(sitemapCheck, ctx)).score).toBe(100);
+    const r = await runCheck(productJsonLdCheck, ctx);
     expect(r.passed).toBe(true);
     expect(r.score).toBe(90);
     expect(r.evidence).toMatchObject({

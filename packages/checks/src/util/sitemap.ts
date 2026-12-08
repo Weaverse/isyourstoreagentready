@@ -23,15 +23,47 @@ function webLocation(raw: string): URL | null {
   }
 }
 
+function prologClose(text: string, at: number): string {
+  if (text.startsWith("<?", at)) return "?>";
+  return text.startsWith("<!--", at) ? "-->" : "";
+}
+
+/** Skip the declaration, including an internal subset, without loading or interpreting its DTD. */
+function afterDoctype(text: string): number {
+  let inSubset = false;
+  for (let i = "<!DOCTYPE".length; i < text.length; i++) {
+    const c = text[i];
+    if (c === "[") inSubset = true;
+    else if (c === "]") inSubset = false;
+    else if (c === ">" && !inSubset) return i + 1;
+    else {
+      const close = c === '"' || c === "'" ? c : prologClose(text, i);
+      if (!close) continue;
+      const end = text.indexOf(close, i + 1);
+      if (end === -1) return -1;
+      i = end + close.length - 1;
+    }
+  }
+  return -1;
+}
+
 function sitemapRoot(body: string) {
   let text = body.trimStart();
-  while (text.startsWith("<?") || text.startsWith("<!--")) {
-    const close = text.startsWith("<?") ? "?>" : "-->";
-    const end = text.indexOf(close);
+  while (true) {
+    const close = prologClose(text, 0);
+    let end: number;
+    if (close) {
+      const at = text.indexOf(close);
+      if (at < 0) return undefined;
+      end = at + close.length;
+    } else if (/^<!DOCTYPE\s/.test(text)) {
+      end = afterDoctype(text);
+    } else break;
     if (end < 0) return undefined;
-    text = text.slice(end + close.length).trimStart();
+    text = text.slice(end).trimStart();
   }
-  return /^<(urlset|sitemapindex)(?=[\s/>])/i.exec(text)?.[1]?.toLowerCase();
+  const tag = /^<(urlset|sitemapindex)(?=[\s/>])/i.exec(text)?.[1];
+  return tag ? { xml: text, index: tag.toLowerCase() === "sitemapindex" } : undefined;
 }
 
 /** Only <loc>, not image:loc or alternate-language links. */
@@ -48,7 +80,7 @@ export function namesProducts(url: URL): boolean {
   return /product/i.test(url.pathname + url.search);
 }
 
-type Sitemap = { kind: "sitemap"; file: Fetched; index: boolean; root: Fetched };
+type Sitemap = { kind: "sitemap"; file: Fetched; index: boolean; xml: string; root: Fetched };
 type Stop =
   | { kind: "blocked"; block: Block }
   | { kind: "missing"; root: Fetched; detail: string }
@@ -76,14 +108,14 @@ export async function* discoverSitemaps(
     const file = url === root.url ? root : await fetchText(ctx, url);
     const block = blockOf(file);
     if (block) return { kind: "blocked", block };
-    const type = file.status === 200 && sitemapRoot(file.body);
-    if (type) {
-      yield { kind: "sitemap", file, index: type === "sitemapindex", root };
+    const document = file.status === 200 && sitemapRoot(file.body);
+    if (document) {
+      yield { kind: "sitemap", file, root, ...document };
       detail = "the sitemaps checked list no product URLs";
-      if (type === "sitemapindex") {
+      if (document.index) {
         const products: string[] = [];
         const others: string[] = [];
-        for (const child of sitemapLocations(file.body))
+        for (const child of sitemapLocations(document.xml))
           (namesProducts(child) ? products : others).push(child.href);
         pending = pending.concat(others.reverse(), products.reverse());
       }

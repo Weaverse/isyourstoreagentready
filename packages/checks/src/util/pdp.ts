@@ -48,7 +48,7 @@ export async function samplePdp(ctx: Pick<CheckContext, "origin" | "fetch">): Pr
     if (item.index) continue;
     const named =
       namesProducts(new URL(item.file.url)) || namesProducts(new URL(item.file.finalUrl));
-    for (const url of sitemapLocations(item.file.body)) {
+    for (const url of sitemapLocations(item.xml)) {
       if (!named && !PRODUCT_PATH.test(url.pathname)) continue;
       if (url.pathname === "/" && !url.search) {
         homepage ??= url.href;
