@@ -1,4 +1,4 @@
-# Scoring Rubric (methodology v2.2, Dec 2026)
+# Scoring Rubric (methodology v2.3, Dec 2026)
 
 ## Severity weights
 
@@ -24,6 +24,13 @@ function score(): number {
 ```
 
 `passed` is derived: `score >= threshold`, where threshold defaults to 60.
+
+Since v2.3, UCP profile (15 points) and Headless storefront wiring (20 points) award discovery
+points only when the homepage `rel="ucp"` link leads to a valid
+[UCP profile](https://ucp.dev/2026-08-25/specification/overview/). A missing or broken link on a
+readable homepage earns zero discovery points. If the linked profile can't be checked because
+the request was blocked, rate-limited or unreachable, only the discovery points are removed
+from that check's denominator. The other parts are scored as before, then scaled to 100.
 
 ## Overall formula
 

@@ -187,7 +187,7 @@
           "spec": "https://ucp.dev/2026-08-25/specification/permalink/",
           "schema": "https://ucp.dev/2026-08-25/schemas/shopping/permalink.json",
           "config": {
-            "endpoint": "https://checkout.example.com/buy"
+            "endpoint": "https://checkout.store.dev/buy"
           }
         }
       ]

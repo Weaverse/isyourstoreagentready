@@ -1,7 +1,7 @@
 import type { Check } from "./types.js";
 import { blockOf, blockedResult } from "./util/http.js";
-import { fetchHome, ucpLinkOf } from "./util/home.js";
-import { UCP_CURRENT_VERSION, UCP_KNOWN_VERSIONS, loadUcp } from "./util/ucp.js";
+import { fetchHome } from "./util/home.js";
+import { UCP_CURRENT_VERSION, UCP_KNOWN_VERSIONS, checkUcpDiscovery, loadUcp } from "./util/ucp.js";
 
 /** Capabilities an agent needs to shop: find products, build a cart, check out, follow the order. */
 export const CORE_CAPABILITIES: ReadonlyArray<[string, string]> = [
@@ -15,7 +15,7 @@ export const CORE_CAPABILITIES: ReadonlyArray<[string, string]> = [
 ];
 
 // Valid 2026-08-25 shape 40, released version 15, MCP or REST endpoint 15,
-// core capabilities 15 (pro rata), rel="ucp" advertised 15.
+// core capabilities 15 (pro rata), valid rel="ucp" discovery 15.
 const SHAPE_POINTS = 40;
 const PART_POINTS = 15;
 
@@ -51,7 +51,7 @@ export const ucpProfileCheck: Check = {
 
     const home = await fetchHome(ctx);
     const homeKnown = !blockOf(home) && home.status >= 200 && home.status < 300;
-    const relUcp = homeKnown ? ucpLinkOf(home) : null;
+    const discovery = homeKnown ? await checkUcpDiscovery(ctx, home, loaded) : null;
 
     const versionKnown = UCP_KNOWN_VERSIONS.has(profile.version ?? "");
     const endpoint = profile.services.find(
@@ -65,9 +65,9 @@ export const ucpProfileCheck: Check = {
     if (versionKnown) points += PART_POINTS;
     if (endpoint) points += PART_POINTS;
     points += (PART_POINTS * present.length) / CORE_CAPABILITIES.length;
-    if (homeKnown) {
+    if (discovery && discovery.kind !== "blocked") {
       available += PART_POINTS;
-      if (relUcp) points += PART_POINTS;
+      if (discovery.kind === "valid") points += PART_POINTS;
     }
     const score = Math.round((points / available) * 100);
 
@@ -77,19 +77,13 @@ export const ucpProfileCheck: Check = {
     if (missingCaps.length > 0) {
       hints.push(`Advertise ${missingCaps.map(([, label]) => label).join(", ")} in ucp.capabilities.`);
     }
-    if (homeKnown && !relUcp) {
+    if (discovery?.kind === "invalid") {
       hints.push(
         'Point agents to the profile with a Link: </.well-known/ucp>; rel="ucp" response header or a <link rel="ucp" href="/.well-known/ucp"> tag.',
       );
     }
 
-    const relText = relUcp
-      ? relUcp.source === "header"
-        ? 'rel="ucp" in the Link header'
-        : 'rel="ucp" in a <link> tag'
-      : homeKnown
-        ? 'no rel="ucp" link'
-        : 'rel="ucp" not checked (homepage unavailable)';
+    const relText = discovery?.detail ?? 'rel="ucp" not checked (homepage unavailable)';
     return {
       passed: score >= 60,
       score,
@@ -106,7 +100,7 @@ export const ucpProfileCheck: Check = {
         },
         paymentHandlers: profile.paymentHandlers,
         signingKeys: profile.signingKeys,
-        relUcp,
+        relUcp: discovery?.link ?? null,
       },
       fixHint: hints.length > 0 ? hints.join(" ") : undefined,
     };

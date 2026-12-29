@@ -13,17 +13,19 @@ const homeWith = (headers: Record<string, string> = {}, file = "home-no-link.htm
   headers: { "content-type": "text/html", ...headers },
 });
 
-async function check(routes: RouteMap) {
-  return runCheck(ucpProfileCheck, ctxFor(routes));
+async function check(routes: RouteMap, calls?: string[]) {
+  return runCheck(ucpProfileCheck, ctxFor(routes, "https://store.dev", calls));
 }
 
 describe("ucp-profile check", () => {
   it("scores 100 for Shopify's 2026-08-25 profile advertised with a rel=ucp Link header", async () => {
+    const calls: string[] = [];
     const r = await check({
       "/": homeWith({ link: `<https://cdn.shopify.com>; rel="preconnect", ${LINK_HEADER}` }),
       "/.well-known/ucp": json("profile-shopify-2026-08-25.json"),
-    });
+    }, calls);
     expect(r.score).toBe(100);
+    expect(calls).toEqual(["https://store.dev/.well-known/ucp", "https://store.dev"]);
     expect(r.evidence).toMatchObject({
       version: "2026-08-25",
       versionKnown: true,
@@ -50,6 +52,45 @@ describe("ucp-profile check", () => {
     expect(r.score).toBe(85);
     expect(r.passed).toBe(true);
     expect(r.fixHint).toMatch(/rel="ucp"/);
+  });
+
+  it.each([
+    ["404 from a Link header", homeWith({ link: '</discovery>; rel="ucp"' }), { body: "Not found", status: 404 }],
+    ["invalid shape from a <link> tag", { body: '<link rel="ucp" href="/discovery">' }, json("profile-flat.json")],
+  ])("does not award discovery points for %s", async (_, home, target) => {
+    const r = await check({
+      "/": home,
+      "/.well-known/ucp": json("profile-shopify-2026-08-25.json"),
+      "/discovery": target,
+    });
+    expect(r.score).toBe(85);
+    expect(r.fixHint).toContain("/.well-known/ucp");
+  });
+
+  it("awards discovery points after fetching a valid alternate profile", async () => {
+    const calls: string[] = [];
+    const r = await check({
+      "/": { body: '<link rel="ucp" href="/discovery">' },
+      "/.well-known/ucp": json("profile-shopify-2026-08-25.json"),
+      "/discovery": json("profile-hydrogen.json"),
+    }, calls);
+    expect(r.score).toBe(100);
+    expect(calls).toContain("https://store.dev/discovery");
+  });
+
+  it.each([403, 429])("leaves out discovery on HTTP %s and still scores the profile", async (status) => {
+    const canonical = json("profile-shopify-2026-08-25.json");
+    const profile = JSON.parse(canonical.body);
+    profile.ucp.version = "2099-01-01";
+    const r = await check({
+      "/": homeWith({ link: '</discovery>; rel="ucp"' }),
+      "/.well-known/ucp": { ...canonical, body: JSON.stringify(profile) },
+      "/discovery": { body: "Temporarily unavailable", status },
+    });
+    expect(r.unscored).toBeUndefined();
+    expect(r.score).toBe(Math.round(70 / 85 * 100));
+    expect(r.detail).toContain("couldn't be checked");
+    expect(r.fixHint).toContain("Use a released UCP version");
   });
 
   // Every older release on the UCP releases page, v2026-01-11 included.

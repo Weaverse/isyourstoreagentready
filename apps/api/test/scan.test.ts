@@ -87,7 +87,7 @@ describe("GET /scan", () => {
     };
     expect(body.target).toBe("https://shop.dev/");
     expect(body.meta.apiVersion).toBe("0.3.0");
-    expect(body.meta.methodology).toBe("v2.2");
+    expect(body.meta.methodology).toBe("v2.3");
     expect(body.meta.checksTotal).toBe(body.results.length);
     expect(body.meta.checksCovered).toBe(body.results.length);
     expect(body.meta.cached).toBe(false);
@@ -313,12 +313,17 @@ describe("change detection", () => {
 
   it("re-baselines a store that was inconclusive on the first run after a scoring change on its next conclusive scan, without an email", async () => {
     const sub = subscriberBeforeRevision();
+    sub.kv.set("cron:alert-baseline:shop.dev", JSON.stringify({
+      revision: "2026-12-scoring-v2.2",
+      scored: CHECKS.filter(({ severity }) => severity !== "info").map(({ id }) => id).sort(),
+    }));
     // The store rate-limited a critical check.
     expect(await sub.run(40, { "ucp-profile": "rate-limited" })).toMatchObject({ inconclusive: 1 });
     expect(sub.history["shop.dev"]!.last_overall).toBe(59);
 
     expect(await sub.run(95)).toMatchObject({ rebaselined: 1, alerted: 0 });
     expect(sub.history["shop.dev"]!.last_overall).toBe(95);
+    expect(JSON.parse(sub.kv.get("cron:alert-baseline:shop.dev")!).revision).toBe("2026-12-scoring-v2.3");
     expect(sub.emails).toEqual([]);
   });
 

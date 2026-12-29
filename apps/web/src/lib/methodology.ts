@@ -102,7 +102,7 @@ export const scored: Item[] = [
     name: "UCP profile",
     weight: "Critical (3)",
     checks:
-      'Whether /.well-known/ucp serves the UCP 2026-08-25 profile (a ucp object with version, services and payment_handlers), with a released version, an MCP or REST service endpoint, the core capabilities (catalog search and lookup, cart, checkout, order, permalink and Ask), and a rel="ucp" link on the homepage.',
+      'Whether /.well-known/ucp serves the UCP 2026-08-25 profile (a ucp object with version, services and payment_handlers), with a released version, an MCP or REST service endpoint, the core capabilities (catalog search and lookup, cart, checkout, order, permalink and Ask), and a homepage rel="ucp" link that leads to a valid profile.',
     why: "AI agents read the UCP profile to find a store's shopping services and what they can do. Shopify uses it to connect agents to catalogs, carts and checkout. The rel=\"ucp\" link follows Shopify's implementation.",
     sources: [src.ucpSpec, src.ucpReleases, src.shopifyCart, src.hydrogenChangelog],
   },
@@ -111,9 +111,9 @@ export const scored: Item[] = [
     name: "Headless storefront wiring",
     weight: "Critical (3)",
     checks:
-      'On the store\'s own domain: the UCP profile loads, rel="ucp" is advertised, and the /buy permalink from the profile reaches checkout. A failure comes with the fix for Hydrogen, Oxygen, Next.js or other storefronts.',
+      'On the store\'s own domain: the UCP profile loads, rel="ucp" leads to a valid profile, and the /buy permalink from the profile reaches checkout. A failure comes with the fix for Hydrogen, Oxygen, Next.js or other storefronts.',
     why: "Shopify themes get all three by default. Headless storefronts have to wire them (on Oxygen, Shopify serves the profile), and when they don't, agents can't find the store's services or hand a cart to checkout.",
-    sources: [src.handleShopifyRoutes, src.hydrogenChangelog, src.permalinks],
+    sources: [src.ucpSpec, src.handleShopifyRoutes, src.hydrogenChangelog, src.permalinks],
   },
   {
     id: "product-jsonld",

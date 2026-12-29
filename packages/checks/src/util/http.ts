@@ -1,5 +1,8 @@
 import type { CheckContext, CheckOutcome, UnscoredReason } from "../types.js";
 
+/** Max requests per manually followed chain, including the first request. */
+export const MAX_REDIRECT_REQUESTS = 3;
+
 export interface Fetched {
   /** URL as requested. */
   url: string;
