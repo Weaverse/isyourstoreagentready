@@ -178,11 +178,21 @@ All times are UTC. The 01:45 run freezes the visible store and subscriber domain
 
 Capacity is 108 distinct stores per night (216 attempts if every first attempt is incomplete). With 52 stores that is 2 or 3 per batch. Visible stores have first claim on capacity; subscriber-only domains use the remaining places. Overflow is logged. Within each group an unvisited store keeps its earlier priority for the next night. A late delivery does not start an expired slot. KV is eventually consistent, not a lock: fixed slots keep adjacent runs from claiming the same store, and platform retries are disabled for scan batches.
 
+The planner excludes domains in cooldown before allocating those 108 turns. After two consecutive
+attempted nights end without a complete scan, the domain is next eligible three UTC dates after
+the last failed night (for example, a failure on December 2 makes it eligible on December 5).
+Another failed eligible night starts another three-day cooldown. The first scan and its retry count
+as one night, and a complete scan on either attempt clears the streak and cooldown. A night
+without an attempt, including when a domain is deferred for capacity, does not count as a failure.
+
 | KV key | Value | TTL |
 |---|---|---|
 | `cron:plan:{YYYY-MM-DD}` | Ordered hostnames for both passes | 24 hours |
-| `cron:last-attempt:{domain}` | Actual UTC epoch milliseconds, written before contacting the store | 7 days |
+| `cron:last-attempt:{domain}` | Actual UTC epoch milliseconds, written before contacting the store and retained until the next attempt overwrites it | No expiration |
+| `cron:cooldown:{domain}` | UTC date of the most recent failed night and next eligible date (null after the first failed night). Kept across missed turns; deleted by a complete rescan. | No expiration |
 | `cron:result:{YYYY-MM-DD}:{domain}` | Stored scan ID (null if unavailable) and earliest retry time (null if none) | 24 hours |
+
+Existing `cron:last-attempt` keys are rewritten without expiration on the next attempt for each domain. Until then, they still have their original TTL.
 
 Checks share about 20 requests per store. Scheduled scans allow one request in flight, wait 250 ms before each send, and stop store I/O after 40 seconds. A truncated scan does not overwrite a ranking. Six attempts budget at most 240 seconds of scan work in a five-minute slot; the final 10 seconds are reserved for bookkeeping. Visitor concurrency, request timeouts and 429 handling are unchanged.
 

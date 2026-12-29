@@ -5,11 +5,14 @@ import worker, { app } from "../src/index.js";
 import type { Env } from "../src/env.js";
 import * as scanner from "../src/scan.js";
 
+const DAY_MS = 86_400_000;
+
 // Execute the actual prepared queries against the checked-in schema. Returning canned
 // D1 rows here would let a missing WHERE clause or a misordered bind pass unnoticed.
 let sql: DatabaseSync;
 let env: Env;
 let values: Map<string, string>;
+let expiresAt: Map<string, number>;
 let row: number;
 beforeEach(() => {
   // Vite 5's built-in module list predates node:sqlite; load it from the Node 24 runtime.
@@ -20,6 +23,7 @@ beforeEach(() => {
   }
   row = 0;
   values = new Map();
+  expiresAt = new Map();
   env = {
     DB: {
       prepare(query: string) {
@@ -36,15 +40,30 @@ beforeEach(() => {
     },
     SCANS: {
       async get(key: string | string[], type?: string) {
-        const get = (k: string) =>
-          type === "json" ? JSON.parse(values.get(k) ?? "null") : (values.get(k) ?? null);
+        const get = (k: string) => {
+          const expiration = expiresAt.get(k);
+          if (expiration !== undefined && expiration <= Date.now()) return null;
+          const value = values.get(k) ?? null;
+          return type === "json" && value !== null ? JSON.parse(value) : value;
+        };
         if (Array.isArray(key)) {
           if (key.length > 100) throw new Error("KV bulk read exceeds 100 keys");
           return new Map(key.map((k) => [k, get(k)]));
         }
         return get(key);
       },
-      put: async (key: string, value: string) => void values.set(key, value),
+      async put(key: string, value: string, options?: { expirationTtl?: number }) {
+        values.set(key, value);
+        if (options?.expirationTtl !== undefined) {
+          expiresAt.set(key, Date.now() + options.expirationTtl * 1000);
+        } else {
+          expiresAt.delete(key);
+        }
+      },
+      async delete(key: string) {
+        values.delete(key);
+        expiresAt.delete(key);
+      },
     },
     AGENT_SECRET: "fixture",
     MARKETING_BASE_URL: "https://marketing.invalid",
@@ -73,6 +92,32 @@ async function tick(cron: string, t: number) {
     { cron, scheduledTime: t + 400, noRetry() {} } as ScheduledController,
     env,
   );
+}
+
+async function runNight(start: number) {
+  await tick("45 1 * * *", start - 15 * 60_000);
+  for (let i = 0; i < 36; i++) await tick("*/5 2-4 * * *", start + i * 5 * 60_000);
+}
+
+function scanResult(
+  host: string,
+  incomplete: boolean,
+): Awaited<ReturnType<typeof scanner.scanStore>> {
+  return {
+    id: `${host}-${Date.now()}`,
+    target: `https://${host}/`,
+    scannedAt: new Date().toISOString(),
+    meta: {
+      apiVersion: "0.3.0",
+      checksCovered: 18,
+      checksTotal: 18,
+      limitedCoverage: false,
+      cached: false,
+      durationMs: 5,
+    },
+    score: { overall: 95, grade: "A", incomplete, categories: [] },
+    results: [],
+  };
 }
 
 it("ranks the latest visible v2 row inside each window; v1, hidden and junk rows take no ranks", async () => {
@@ -217,4 +262,113 @@ it("rotates overflow by attempt time, without subscriber-only hosts taking visib
   await tick("45 1 * * *", start + 86_400_000 - 15 * 60_000);
   await tick("*/5 2-4 * * *", start + 86_400_000);
   expect(visit.mock.calls[108]?.[0]).toBe(deferred);
+});
+
+it("reaches a healthy store on night two when the 100 oldest visible stores fail", async () => {
+  const start = Date.parse("2026-12-10T02:00Z");
+  const failing = Array.from({ length: 100 }, (_, i) => `failing${i}.dev`);
+  for (const host of failing) seed(host, "2026-12-01T00:00:00Z", 20);
+  for (let i = 0; i < 8; i++) seed(`other${i}.dev`, "2026-12-02T00:00:00Z", 30);
+  seed("healthy.dev", "2026-12-03T00:00:00Z", 40);
+  vi.stubGlobal("fetch", async () => Response.json({ contacts: [] }));
+  const visit = vi
+    .spyOn(scanner, "scanStore")
+    .mockImplementation(async (host) => scanResult(host, host.startsWith("failing")));
+
+  await runNight(start);
+  const firstNight = visit.mock.calls.map(([host]) => host);
+  expect(new Set(firstNight).size).toBe(108);
+  expect(firstNight.slice(0, 100).sort()).toEqual(failing.sort());
+  expect(firstNight).not.toContain("healthy.dev");
+  const failingRows = sql.prepare("SELECT COUNT(*) AS n FROM scans WHERE domain LIKE 'failing%'");
+  expect(failingRows.get()?.n).toBe(100);
+
+  visit.mockClear();
+  await runNight(start + DAY_MS);
+  expect(visit.mock.calls[0]?.[0]).toBe("healthy.dev");
+  expect(
+    sql.prepare("SELECT MAX(overall) AS score FROM scans WHERE domain = 'healthy.dev'").get()?.score,
+  ).toBe(95);
+});
+
+it("reaches the healthy store on night nine when 864 older domains keep failing", async () => {
+  const start = Date.parse("2026-12-10T02:00Z");
+  for (let i = 0; i < 864; i++) seed(`failing${i}.dev`, "2026-12-01T00:00:00Z", 20);
+  seed("healthy.dev", "2026-12-03T00:00:00Z", 40);
+  vi.stubGlobal("fetch", async () => Response.json({ contacts: [] }));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const visit = vi.spyOn(scanner, "scanStore").mockImplementation(async (host) => {
+    if (host !== "healthy.dev") throw new Error("Host unreachable");
+    return scanResult(host, false);
+  });
+
+  for (let day = 0; day < 8; day++) {
+    visit.mockClear();
+    await runNight(start + day * DAY_MS);
+    expect(visit).toHaveBeenCalledTimes(108);
+    expect(visit.mock.calls.map(([host]) => host)).not.toContain("healthy.dev");
+  }
+
+  visit.mockClear();
+  const ninthNight = start + 8 * DAY_MS;
+  await runNight(ninthNight);
+  expect(visit.mock.calls[0]?.[0]).toBe("healthy.dev");
+  const score = sql.prepare(
+    "SELECT overall FROM scans WHERE domain = 'healthy.dev' AND scanned_at >= ?",
+  );
+  expect(score.get(new Date(ninthNight).toISOString())?.overall).toBe(95);
+});
+
+it("skips two intervening rosters, cools down again after a failed probe and resets on a complete scan", async () => {
+  const start = Date.parse("2026-12-10T02:00Z");
+  seed("flaky.dev", "2026-12-03T00:00:00Z", 20);
+  vi.stubGlobal("fetch", async () => Response.json({ contacts: [] }));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const visit = vi.spyOn(scanner, "scanStore").mockRejectedValue(new Error("Host unreachable"));
+  const nightlyVisits = async (day: number) => {
+    visit.mockClear();
+    await runNight(start + day * DAY_MS);
+    return visit.mock.calls.map(([host]) => host);
+  };
+
+  expect(await nightlyVisits(0)).toEqual(["flaky.dev"]);
+  expect(await nightlyVisits(1)).toEqual(["flaky.dev"]);
+  for (const day of [2, 3]) expect(await nightlyVisits(day)).toEqual([]);
+  expect(await nightlyVisits(4)).toEqual(["flaky.dev"]); // three UTC dates after the second failure
+  for (const day of [5, 6]) expect(await nightlyVisits(day)).toEqual([]);
+  visit.mockImplementationOnce(async (host) => scanResult(host, false));
+  expect(await nightlyVisits(7)).toEqual(["flaky.dev"]);
+  expect(await nightlyVisits(8)).toEqual(["flaky.dev"]);
+  expect(await nightlyVisits(9)).toEqual(["flaky.dev"]); // the failure after recovery was only strike one
+  expect(await nightlyVisits(10)).toEqual([]);
+});
+
+it("counts a failed first attempt and retry as one UTC night and clears the streak on a successful retry", async () => {
+  const start = Date.parse("2026-12-10T02:00Z");
+  seed("retry.dev", "2026-12-03T00:00:00Z", 20);
+  vi.stubGlobal("fetch", async () => Response.json({ contacts: [] }));
+  const visit = vi
+    .spyOn(scanner, "scanStore")
+    .mockImplementation(async (host) => scanResult(host, true));
+
+  await runNight(start);
+  expect(visit.mock.calls.map(([host]) => host)).toEqual(["retry.dev", "retry.dev"]);
+  visit.mockClear();
+  visit
+    .mockImplementationOnce(async (host) => scanResult(host, true))
+    .mockImplementationOnce(async (host) => scanResult(host, false));
+  await runNight(start + DAY_MS);
+  expect(visit.mock.calls.map(([host]) => host)).toEqual(["retry.dev", "retry.dev"]);
+  expect(
+    sql.prepare("SELECT MAX(overall) AS score FROM scans WHERE domain = 'retry.dev'").get()?.score,
+  ).toBe(95);
+  visit.mockClear();
+  await runNight(start + 2 * DAY_MS);
+  expect(visit.mock.calls.map(([host]) => host)).toEqual(["retry.dev", "retry.dev"]);
+  visit.mockClear();
+  await runNight(start + 3 * DAY_MS);
+  expect(visit.mock.calls.map(([host]) => host)).toEqual(["retry.dev", "retry.dev"]);
+  visit.mockClear();
+  await runNight(start + 4 * DAY_MS);
+  expect(visit.mock.calls).toEqual([]);
 });
