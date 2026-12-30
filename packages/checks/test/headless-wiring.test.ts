@@ -109,7 +109,11 @@ describe("headless-wiring check", () => {
     expect(r.unscored).toBeUndefined();
     expect(r.score).toBe(63); // 50 profile points out of 50 + 30
     expect(r.detail).toContain("couldn't be checked");
-    expect(r.evidence).toMatchObject({ profileOnDomain: true, permalink: { status: 404 } });
+    expect(r.evidence).toMatchObject({
+      profileOnDomain: true,
+      permalink: { status: 404 },
+      ucpDiscovery: { kind: "blocked", reason: status === 429 ? "rate-limited" : "blocked" },
+    });
   });
 
   it("fails a headless Next.js brand domain without the UCP profile and says to proxy it", async () => {

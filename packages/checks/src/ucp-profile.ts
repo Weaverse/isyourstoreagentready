@@ -65,9 +65,9 @@ export const ucpProfileCheck: Check = {
     if (versionKnown) points += PART_POINTS;
     if (endpoint) points += PART_POINTS;
     points += (PART_POINTS * present.length) / CORE_CAPABILITIES.length;
-    if (discovery && discovery.kind !== "blocked") {
+    if (discovery && discovery.outcome.kind !== "blocked") {
       available += PART_POINTS;
-      if (discovery.kind === "valid") points += PART_POINTS;
+      if (discovery.outcome.kind === "valid") points += PART_POINTS;
     }
     const score = Math.round((points / available) * 100);
 
@@ -77,7 +77,7 @@ export const ucpProfileCheck: Check = {
     if (missingCaps.length > 0) {
       hints.push(`Advertise ${missingCaps.map(([, label]) => label).join(", ")} in ucp.capabilities.`);
     }
-    if (discovery?.kind === "invalid") {
+    if (discovery?.outcome.kind === "invalid") {
       hints.push(
         'Point agents to the profile with a Link: </.well-known/ucp>; rel="ucp" response header or a <link rel="ucp" href="/.well-known/ucp"> tag.',
       );
@@ -101,6 +101,7 @@ export const ucpProfileCheck: Check = {
         paymentHandlers: profile.paymentHandlers,
         signingKeys: profile.signingKeys,
         relUcp: discovery?.link ?? null,
+        ucpDiscovery: discovery?.outcome ?? null,
       },
       fixHint: hints.length > 0 ? hints.join(" ") : undefined,
     };

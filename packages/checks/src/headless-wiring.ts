@@ -108,9 +108,9 @@ export const headlessWiringCheck: Check = {
     const discovery = homeLoaded ? await checkUcpDiscovery(ctx, home, ucp) : null;
     if (discovery) {
       parts.push(discovery.detail);
-      if (discovery.kind !== "blocked") available += REL_POINTS;
-      if (discovery.kind === "valid") points += REL_POINTS;
-      if (discovery.kind === "invalid" && stack !== "unknown") {
+      if (discovery.outcome.kind !== "blocked") available += REL_POINTS;
+      if (discovery.outcome.kind === "valid") points += REL_POINTS;
+      if (discovery.outcome.kind === "invalid" && stack !== "unknown") {
         fixes.push(
           discovery.link
             ? 'Point the rel="ucp" link at /.well-known/ucp on this domain or correct its target so it serves a valid UCP profile.'
@@ -184,6 +184,7 @@ export const headlessWiringCheck: Check = {
         stack: stack === "unknown" ? null : stack,
         profileOnDomain: profileOk,
         relUcp: discovery?.link ?? null,
+        ucpDiscovery: discovery?.outcome ?? null,
         permalinkEndpoint: endpoint ?? null,
         permalink: permalinkEvidence,
       },

@@ -126,6 +126,10 @@ importers:
         version: 2.1.9(@types/node@22.19.19)(happy-dom@21.0.4)
 
   packages/checks:
+    dependencies:
+      parse5:
+        specifier: ^7.3.0
+        version: 7.3.0
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

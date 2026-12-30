@@ -20,10 +20,10 @@ const CATALOG: RouteMap = {
 const NON_PROFILE_URLS = new Set([ORIGIN, ...Object.keys(CATALOG).map((path) => `${ORIGIN}${path}`)]);
 const redirect = (location: string) => ({ body: "", status: 302, headers: { location } });
 
-async function checkWithLink(check: Check, href: string, routes: RouteMap = {}) {
+async function checkDiscovery(check: Check, home: RouteMap[string], routes: RouteMap = {}) {
   const ctx = ctxFor({
     ...CATALOG,
-    "/": { body: "<html></html>", headers: { link: `<${href}>; rel="ucp"` } },
+    "/": home,
     [CANONICAL]: PROFILE,
     ...routes,
   }, ORIGIN);
@@ -35,10 +35,41 @@ async function checkWithLink(check: Check, href: string, routes: RouteMap = {}) 
   return { result, profileCalls };
 }
 
+function checkWithLink(check: Check, href: string, routes?: RouteMap) {
+  return checkDiscovery(check, { body: "<html></html>", headers: { link: `<${href}>; rel="ucp"` } }, routes);
+}
+
 describe.each([
   { check: ucpProfileCheck, validScore: 100, brokenScore: 85 },
   { check: headlessWiringCheck, validScore: 70, brokenScore: 50 },
 ])("$check.id UCP profile URL policy", ({ check, validScore, brokenScore }) => {
+  it.each([
+    ["root-relative base", "/shop/", "/shop/profile?lang=en&market=us"],
+    ["base relative to the final homepage URL", "../shop/", "/region/shop/profile?lang=en&market=us"],
+    ["invalid base", "http://[", "/region/home/profile?lang=en&market=us"],
+  ])("uses the %s and decodes HTML attributes before fetching", async (_, base, path) => {
+    const target = `${ORIGIN}${path}`;
+    const { result, profileCalls } = await checkDiscovery(check, redirect("/region/home/index.html"), {
+      "/region/home/index.html": `<head><!-- <base href="/wrong/"> --><base href="${base}"><link rel="ucp" href="profile?lang=en&amp;market=u&#115;"></head>`,
+      [target]: PROFILE,
+    });
+    expect(result.score).toBe(validScore);
+    expect(profileCalls).toEqual([[CANONICAL, "manual"], [target, "manual"]]);
+  });
+
+  it("resolves the preferred Link header against the final homepage URL, not the HTML base", async () => {
+    const target = `${ORIGIN}/region/home/profile?first=1&amp;second=2`;
+    const { result, profileCalls } = await checkDiscovery(check, redirect("/region/home/index.html"), {
+      "/region/home/index.html": {
+        body: '<base href="/shop/"><link rel="ucp" href="unused">',
+        headers: { link: '<profile?first=1&amp;second=2>; rel="ucp"' },
+      },
+      [target]: PROFILE,
+    });
+    expect(result.score).toBe(validScore);
+    expect(profileCalls).toEqual([[CANONICAL, "manual"], [target, "manual"]]);
+  });
+
   it.each([
     "ftp://profiles.store.dev/profile",
     "https://merchant:secret@profiles.store.dev/profile",

@@ -1,6 +1,7 @@
+import { defaultTreeAdapter, html, parse, type DefaultTreeAdapterTypes } from "parse5";
 import type { CheckContext } from "../types.js";
 import { fetchText, type Fetched } from "./http.js";
-import { extractLinkTags, resolveHref } from "./links.js";
+import { resolveHref } from "./links.js";
 
 /** The store's homepage. `runAll` shares it, so every check reads one response. */
 export function fetchHome(ctx: Pick<CheckContext, "origin" | "fetch">): Promise<Fetched> {
@@ -46,9 +47,45 @@ export function ucpLinkOf(home: Fetched): UcpLink | null {
   if (header) {
     return { source: "header", href: resolveHref(header.href, home.finalUrl), version: header.params.version };
   }
-  const tag = extractLinkTags(home.body).find((t) => (t.rel ?? "").split(/\s+/).includes("ucp"));
-  if (tag?.href) return { source: "tag", href: resolveHref(tag.href, home.finalUrl) };
-  return null;
+  return htmlUcpLink(home.body, home.finalUrl);
+}
+
+function htmlUcpLink(body: string, responseUrl: string): UcpLink | null {
+  if (!/<link[\s/>]/i.test(body)) return null;
+
+  // The parser decodes character references and ignores apparent tags in comments and scripts.
+  const pending: DefaultTreeAdapterTypes.ChildNode[] = parse(body).childNodes.reverse();
+  let baseHref: string | undefined;
+  let linkHref: string | undefined;
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (!defaultTreeAdapter.isElementNode(node)) continue;
+    if (node.namespaceURI === html.NS.HTML) {
+      if (baseHref === undefined && node.tagName === "base") {
+        baseHref = node.attrs.find(({ name }) => name === "href")?.value;
+      }
+      if (linkHref === undefined && node.tagName === "link") {
+        const rel = node.attrs.find(({ name }) => name === "rel")?.value;
+        if (rel?.toLowerCase().split(/\s+/).includes("ucp")) {
+          linkHref = node.attrs.find(({ name }) => name === "href")?.value;
+        }
+      }
+    }
+    if (baseHref !== undefined && linkHref !== undefined) break;
+    for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]!);
+  }
+  if (!linkHref) return null;
+
+  let baseUrl = responseUrl;
+  if (baseHref !== undefined) {
+    try {
+      const base = new URL(baseHref, responseUrl);
+      if (base.protocol !== "data:" && base.protocol !== "javascript:") baseUrl = base.href;
+    } catch {
+      // The first base with an href could not be resolved; use the document's fallback base.
+    }
+  }
+  return { source: "tag", href: resolveHref(linkHref, baseUrl) };
 }
 
 export type Stack = "liquid" | "hydrogen-oxygen" | "hydrogen" | "nextjs" | "other";

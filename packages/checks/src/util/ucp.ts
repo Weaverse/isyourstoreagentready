@@ -138,7 +138,7 @@ function readUcpResponse(url: string, res: Fetched): UcpLoad {
 }
 
 interface UcpDiscovery {
-  kind: "valid" | "invalid" | "blocked";
+  outcome: { kind: "valid" | "invalid" } | { kind: "blocked"; reason: Block["reason"] };
   link: (Omit<UcpLink, "href"> & { href?: string }) | null;
   detail: string;
 }
@@ -150,14 +150,14 @@ export async function checkUcpDiscovery(
   canonical: Exclude<UcpLoad, { kind: "blocked" }>,
 ): Promise<UcpDiscovery> {
   const link = ucpLinkOf(home);
-  if (!link) return { kind: "invalid", link, detail: 'no rel="ucp" link' };
+  if (!link) return { outcome: { kind: "invalid" }, link, detail: 'no rel="ucp" link' };
 
   const source = link.source === "header" ? "the Link header" : "a <link> tag";
   const advertised = `rel="ucp" in ${source}`;
   const url = parsePublicHttpUrl(link.href);
   if (!url) {
     return {
-      kind: "invalid",
+      outcome: { kind: "invalid" },
       link: { source: link.source, version: link.version },
       detail: `${advertised} has a target URL that isn't allowed`,
     };
@@ -168,12 +168,12 @@ export async function checkUcpDiscovery(
   const canonicalUrl = canonical.kind === "ok" ? canonical.profile.url : canonical.url;
   const target = url.href === canonicalUrl ? canonical : await fetchUcp(ctx, url.href);
   if (target.kind === "blocked") {
-    return { kind: "blocked", link, detail: `${advertised} couldn't be checked` };
+    return { outcome: { kind: "blocked", reason: target.block.reason }, link, detail: `${advertised} couldn't be checked` };
   }
   if (target.kind === "ok" && target.profile.missing.length === 0) {
-    return { kind: "valid", link, detail: `${advertised} points to a valid UCP profile` };
+    return { outcome: { kind: "valid" }, link, detail: `${advertised} points to a valid UCP profile` };
   }
-  return { kind: "invalid", link, detail: `${advertised} doesn't lead to a valid UCP profile` };
+  return { outcome: { kind: "invalid" }, link, detail: `${advertised} doesn't lead to a valid UCP profile` };
 }
 
 /** MCP endpoints advertised by the profile's services. */

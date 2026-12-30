@@ -90,6 +90,9 @@ describe("ucp-profile check", () => {
     expect(r.unscored).toBeUndefined();
     expect(r.score).toBe(Math.round(70 / 85 * 100));
     expect(r.detail).toContain("couldn't be checked");
+    expect(r.evidence).toMatchObject({
+      ucpDiscovery: { kind: "blocked", reason: status === 429 ? "rate-limited" : "blocked" },
+    });
     expect(r.fixHint).toContain("Use a released UCP version");
   });
 
