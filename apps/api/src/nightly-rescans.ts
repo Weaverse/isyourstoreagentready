@@ -8,7 +8,7 @@ const SLOT_MS = 5 * 60_000;
 const SLOTS_PER_PASS = 18;
 const MAX_BATCH = 6;
 const DAY_SECONDS = 86_400;
-const COOLDOWN_DAYS = 3;
+const MIN_COOLDOWN_NIGHTS = 3;
 const HOUR_MS = 3_600_000;
 
 function night(time: number): string {
@@ -39,6 +39,10 @@ interface NightResult {
 interface RescanCooldown {
   failedNight: string;
   eligibleNight: string | null;
+}
+
+interface RescanPlanMetadata {
+  cooldownNights: number;
 }
 
 // Hidden-only domains must not be reintroduced by a subscription or a plan made before they were hidden.
@@ -91,6 +95,10 @@ export async function planRescans(env: Env, time: number): Promise<void> {
   // Stable ties keep the D1 order (oldest complete scan first).
   candidates.sort((a, b) => a.lastAttempt - b.lastAttempt);
   const capacity = SLOTS_PER_PASS * MAX_BATCH;
+  const rotationNights = Math.max(1, Math.ceil(visible.size / capacity));
+  const metadata: RescanPlanMetadata = {
+    cooldownNights: Math.max(MIN_COOLDOWN_NIGHTS, 2 * rotationNights),
+  };
   // Reserve visible stores' nightly turns before using spare capacity for subscriber-only hosts.
   const selected = new Set<string>();
   for (const { host } of candidates) {
@@ -107,10 +115,17 @@ export async function planRescans(env: Env, time: number): Promise<void> {
   }
   if (plan.length < candidates.length)
     console.warn(`[cron] ${candidates.length - plan.length} hosts deferred to another night`);
-  await env.SCANS.put(planKey(time), JSON.stringify(plan), { expirationTtl: DAY_SECONDS });
+  // Freeze the cooldown with the roster without changing the stored hostname array.
+  await env.SCANS.put(planKey(time), JSON.stringify(plan), { expirationTtl: DAY_SECONDS, metadata });
 }
 
-async function trackRescan(kv: KVNamespace, host: string, time: number, complete: boolean) {
+async function trackRescan(
+  kv: KVNamespace,
+  host: string,
+  time: number,
+  complete: boolean,
+  cooldownNights: number,
+) {
   const key = cooldownKey(host);
   const previous = await kv.get<RescanCooldown>(key, "json");
   if (complete) {
@@ -122,12 +137,18 @@ async function trackRescan(kv: KVNamespace, host: string, time: number, complete
   // No TTL: missing a turn (including during cooldown) must not erase the failure streak.
   const state: RescanCooldown = {
     failedNight: tonight,
-    eligibleNight: previous ? night(time + COOLDOWN_DAYS * DAY_SECONDS * 1000) : null,
+    eligibleNight: previous ? night(time + cooldownNights * DAY_SECONDS * 1000) : null,
   };
   await kv.put(key, JSON.stringify(state));
 }
 
-async function attempt(env: Env, host: string, time: number, retry: boolean): Promise<void> {
+async function attempt(
+  env: Env,
+  host: string,
+  time: number,
+  retry: boolean,
+  cooldownNights: number,
+): Promise<void> {
   const kv = env.SCANS!;
   if (Number(await kv.get(attemptKey(host))) >= time || (await isHidden(env.DB!, host))) return;
   if (retry) {
@@ -159,7 +180,7 @@ async function attempt(env: Env, host: string, time: number, retry: boolean): Pr
     retryAfter: !retry && incomplete ? Date.now() + HOUR_MS : null,
   };
   await kv.put(resultKey(time, host), JSON.stringify(result), { expirationTtl: DAY_SECONDS });
-  await trackRescan(kv, host, time, complete);
+  await trackRescan(kv, host, time, complete, cooldownNights);
 }
 
 /** 02:00–03:25 UTC first pass; 03:30–04:55 the same slots revisit only incomplete attempts. */
@@ -175,14 +196,18 @@ export async function runRescanSlot(env: Env, time: number): Promise<void> {
     Date.now() >= time + SLOT_MS
   )
     return;
-  const plan = await env.SCANS.get<string[]>(planKey(time), "json");
+  const { value: plan, metadata } = await env.SCANS.getWithMetadata<string[], RescanPlanMetadata>(
+    planKey(time),
+    "json",
+  );
   if (!plan) throw new Error(`Missing nightly rescan plan for ${night(time)}`);
+  const cooldownNights = metadata?.cooldownNights ?? MIN_COOLDOWN_NIGHTS;
   const index = slot % SLOTS_PER_PASS;
   const offset = (i: number) => Math.ceil((i * plan.length) / SLOTS_PER_PASS);
   let failed = false;
   for (const host of plan.slice(offset(index), offset(index + 1))) {
     try {
-      await attempt(env, host, time, slot >= SLOTS_PER_PASS);
+      await attempt(env, host, time, slot >= SLOTS_PER_PASS, cooldownNights);
     } catch (e) {
       failed = true;
       console.error(`[cron] could not track attempt for ${host}:`, (e as Error).message);

@@ -13,6 +13,7 @@ let sql: DatabaseSync;
 let env: Env;
 let values: Map<string, string>;
 let expiresAt: Map<string, number>;
+let metadata: Map<string, unknown>;
 let row: number;
 beforeEach(() => {
   // Vite 5's built-in module list predates node:sqlite; load it from the Node 24 runtime.
@@ -24,6 +25,7 @@ beforeEach(() => {
   row = 0;
   values = new Map();
   expiresAt = new Map();
+  metadata = new Map();
   env = {
     DB: {
       prepare(query: string) {
@@ -52,17 +54,24 @@ beforeEach(() => {
         }
         return get(key);
       },
-      async put(key: string, value: string, options?: { expirationTtl?: number }) {
+      async getWithMetadata(key: string, type: string) {
+        const value = await this.get(key, type);
+        return { value, metadata: value === null ? null : (metadata.get(key) ?? null) };
+      },
+      async put(key: string, value: string, options?: { expirationTtl?: number; metadata?: unknown }) {
         values.set(key, value);
         if (options?.expirationTtl !== undefined) {
           expiresAt.set(key, Date.now() + options.expirationTtl * 1000);
         } else {
           expiresAt.delete(key);
         }
+        if (options?.metadata === undefined) metadata.delete(key);
+        else metadata.set(key, options.metadata);
       },
       async delete(key: string) {
         values.delete(key);
         expiresAt.delete(key);
+        metadata.delete(key);
       },
     },
     AGENT_SECRET: "fixture",
@@ -319,6 +328,44 @@ it("reaches the healthy store on night nine when 864 older domains keep failing"
   expect(score.get(new Date(ninthNight).toISOString())?.overall).toBe(95);
 });
 
+it.each([
+  [324, 6],
+  [432, 8],
+])("scans every failing store less often than healthy stores over 24 nights (%i visible)", async (domainCount, expectedCooldown) => {
+  const start = Date.parse("2026-12-10T02:00Z");
+  const hosts = Array.from({ length: domainCount }, (_, i) => `shop${i}.dev`);
+  const failing = new Set(hosts.slice(0, domainCount / 3));
+  for (const host of hosts) {
+    seed(host, failing.has(host) ? "2026-12-01T00:00:00Z" : "2026-12-02T00:00:00Z", 20);
+  }
+  vi.stubGlobal("fetch", async () => Response.json({ contacts: [] }));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const visit = vi
+    .spyOn(scanner, "scanStore")
+    .mockImplementation(async (host) => scanResult(host, failing.has(host)));
+  const nightsByHost = new Map(hosts.map((host) => [host, [] as number[]]));
+
+  for (let day = 0; day < 24; day++) {
+    visit.mockClear();
+    await runNight(start + day * DAY_MS);
+    const visited = new Set(visit.mock.calls.map(([host]) => host));
+    for (const host of visited) nightsByHost.get(host)!.push(day);
+  }
+
+  const failingNights = hosts.filter((host) => failing.has(host)).map((host) => nightsByHost.get(host)!);
+  const healthyNights = hosts.filter((host) => !failing.has(host)).map((host) => nightsByHost.get(host)!);
+  const failingCounts = failingNights.map((nights) => nights.length);
+  const healthyCounts = healthyNights.map((nights) => nights.length);
+  // At least one probe after two failed nights; each count excludes same-night retries.
+  expect(Math.min(...failingCounts)).toBeGreaterThan(2);
+  expect(Math.max(...failingCounts)).toBeLessThan(Math.min(...healthyCounts));
+  for (const nights of failingNights) {
+    for (let i = 2; i < nights.length; i++) {
+      expect(nights[i]! - nights[i - 1]!).toBeGreaterThanOrEqual(expectedCooldown);
+    }
+  }
+});
+
 it("skips two intervening rosters, cools down again after a failed probe and resets on a complete scan", async () => {
   const start = Date.parse("2026-12-10T02:00Z");
   seed("flaky.dev", "2026-12-03T00:00:00Z", 20);
@@ -332,6 +379,8 @@ it("skips two intervening rosters, cools down again after a failed probe and res
   };
 
   expect(await nightlyVisits(0)).toEqual(["flaky.dev"]);
+  // A roster written before cooldown metadata was added still uses the three-night minimum.
+  values.set("cron:plan:2026-12-11", JSON.stringify(["flaky.dev"]));
   expect(await nightlyVisits(1)).toEqual(["flaky.dev"]);
   for (const day of [2, 3]) expect(await nightlyVisits(day)).toEqual([]);
   expect(await nightlyVisits(4)).toEqual(["flaky.dev"]); // three UTC dates after the second failure
