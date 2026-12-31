@@ -7,6 +7,13 @@ import { scored, emerging } from "../lib/methodology";
 
 const changelog = [
   {
+    version: "v2.3, Dec 2026",
+    items: [
+      'A homepage rel="ucp" link earns discovery points only if it leads to a valid UCP profile. A broken link earns zero discovery points.',
+      "If the request to an alternate profile is blocked, rate-limited or unreachable, only the discovery part is left out of the two checks. The rest is still scored.",
+    ],
+  },
+  {
     version: "v2.2, Dec 2026",
     items: [
       "We check /sitemap.xml first. If it's missing or invalid, a valid sitemap listed in robots.txt counts instead.",
@@ -48,10 +55,10 @@ const changelog = [
   lcpFont="body"
   breadcrumbs={[{ name: "Methodology", path: "/methodology" }]}
   title="Methodology | Agent Ready"
-  description="How Agent Ready scores a store for AI shopping agents: every check, why it matters and its source. Methodology v2.2, Dec 2026."
+  description="How Agent Ready scores a store for AI shopping agents: every check, why it matters and its source. Methodology v2.3, Dec 2026."
 >
   <PageHero>
-    <Eyebrow label="Methodology v2.2, Dec 2026" />
+    <Eyebrow label="Methodology v2.3, Dec 2026" />
     <h1 class="mt-6 text-[36px] tracking-[-0.02em] md:text-5xl">How Agent Ready scores a store</h1>
     <p class="mt-4 text-lg text-ink-muted">
       Every scored check, why it matters to AI shopping agents, and the source it is based on.

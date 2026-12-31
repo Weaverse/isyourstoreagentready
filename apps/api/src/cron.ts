@@ -5,8 +5,8 @@
  *
  * "Material" = overall score moved ≥ 5 points OR a critical check flipped
  * pass↔fail. Below that threshold, we silently update scan_history and
- * move on — no email noise. A scan in which the store rate-limited, blocked
- * or timed out a scored check is inconclusive: no alert, history unchanged.
+ * move on — no email noise. A scan with a transient block in a scored
+ * check or its UCP discovery part is inconclusive: no alert, history unchanged.
  * Scores are compared only over the same scored checks under the same
  * SCORING_REVISION; otherwise the history is re-baselined without an alert.
  */
@@ -25,7 +25,7 @@ const CONCURRENCY = 2;
  * without an email, on its first conclusive scan under a new revision, so no
  * subscriber hears about a change in the scanner rather than in their store.
  */
-export const SCORING_REVISION = "2026-12-scoring-v2.2";
+export const SCORING_REVISION = "2026-12-scoring-v2.3";
 
 /**
  * Unscored reasons that come and go with the store's rate limits, bot
@@ -34,6 +34,19 @@ export const SCORING_REVISION = "2026-12-scoring-v2.2";
  * test with, a scanner error) persist between scans.
  */
 const TRANSIENT_UNSCORED: ReadonlySet<UnscoredReason> = new Set(["rate-limited", "blocked", "unreachable"]);
+
+function hasTransientBlock(result: CheckResult): boolean {
+  if (result.unscored && TRANSIENT_UNSCORED.has(result.unscored)) return true;
+  const { evidence } = result;
+  if (!evidence || typeof evidence !== "object" || !("ucpDiscovery" in evidence)) return false;
+  const discovery = evidence.ucpDiscovery;
+  return (
+    typeof discovery === "object" &&
+    discovery !== null &&
+    "kind" in discovery &&
+    discovery.kind === "blocked"
+  );
+}
 
 /**
  * What a domain's alert history was scored over, kept in KV next to the D1
@@ -186,9 +199,8 @@ async function processOne(
   const results = scan.results as CheckResult[];
   const score = scan.score as ScanScore;
   const weighted = results.filter((r) => hasWeight(r.severity));
-  // A check the store blocked this time was left out and the score
-  // renormalized without it: keep the baseline for the next scan.
-  if (score.incomplete || weighted.some((r) => r.unscored && TRANSIENT_UNSCORED.has(r.unscored))) {
+  // Reports still score whatever was reachable; alert comparisons need the same parts.
+  if (score.incomplete || weighted.some(hasTransientBlock)) {
     return { status: "inconclusive" };
   }
   const critPassed = criticalPassedCount(results);

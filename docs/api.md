@@ -58,7 +58,7 @@ A 429 also sends `Retry-After` with the same number of seconds. Browsers hide th
   "scannedAt": "2026-05-21T00:00:00.000Z",
   "meta": {
     "apiVersion": "0.3.0",
-    "methodology": "v2.2",
+    "methodology": "v2.3",
     "checksCovered": 18,
     "checksTotal": 18,
     "limitedCoverage": false,
@@ -112,7 +112,7 @@ A 429 also sends `Retry-After` with the same number of seconds. Browsers hide th
 }
 ```
 
-`meta.methodology` is the scoring methodology (`"v2.2"` for new scans; earlier December 2026 scans used `"v2.1"` or `"v2"`, and v1 scans have no methodology field). `score.total` counts scored checks; `score.unscored` counts checks left out (see below). Checks with severity `info` (emerging protocols) are in `results` but never in any score or count. `score.categories` lists only categories with at least one scored check. `score.incomplete` is true when less than half of the possible weight could be scored; such scans are returned and cached but not written to the leaderboard, badge or OG image.
+`meta.methodology` is the scoring methodology (`"v2.3"` for new scans; earlier December 2026 scans used `"v2.2"`, `"v2.1"` or `"v2"`, and v1 scans have no methodology field). `score.total` counts scored checks; `score.unscored` counts checks left out (see below). Checks with severity `info` (emerging protocols) are in `results` but never in any score or count. `score.categories` lists only categories with at least one scored check. `score.incomplete` is true when less than half of the possible weight could be scored; such scans are returned and cached but not written to the leaderboard, badge or OG image.
 
 ### Per-check result schema
 
@@ -224,7 +224,7 @@ MCP server over Streamable HTTP, stateless: one JSON-RPC message per POST, answe
 - Store share PNGs (`/og/{domain}.png`) send `Cache-Control: public, max-age=86400`. Their R2 keys include the design version and scan ID. The object's one-year `Cache-Control` metadata is not an R2 deletion timer.
 - Store SVGs and both leaderboard share formats send `Cache-Control: public, max-age=3600` and are rendered on request. The site includes the design version in the share image URL so a new preview need not reuse the previous design's HTTP cache entry. Existing URLs remain valid.
 - Nightly rescans cover visible domains, including those with only v1 rows, and subscribed domains. Between 02:00 and 05:00 UTC, each store gets a first slot and, only for an incomplete scan or a scan that ran out of time, one retry slot at least an hour later. See [the schedule and capacity](./deployment.md#nightly-rescans).
-- At 05:15 UTC change detection reads that night's stored report by ID. A missing or incomplete report, or a scored check that was rate-limited, blocked or unreachable, leaves the history unchanged and sends no email. It never substitutes an older ranking or runs another scan. A conclusive scan with a new `SCORING_REVISION` or different set of scored checks sets a new baseline quietly. Otherwise the existing score and critical-check alert rules apply. KV `cron:alert-baseline:{domain}` holds the scoring revision and scored check IDs.
+- At 05:15 UTC change detection reads that night's stored report by ID. A missing or incomplete report, or a scored check that was rate-limited, blocked or unreachable, leaves the history unchanged and sends no email. A transient UCP discovery block has the same effect on alerts, although the report still scores the remaining parts of each check. The report records this as `evidence.ucpDiscovery: { kind: "blocked", reason }`. A discovery link that returns 404 is still scored and comparable. Change detection never substitutes an older ranking or runs another scan. A conclusive scan with a new `SCORING_REVISION` or different set of scored checks sets a new baseline quietly. Otherwise the existing score and critical-check alert rules apply. KV `cron:alert-baseline:{domain}` holds the scoring revision and scored check IDs.
 
 ## Outbound requests (scanner to store)
 

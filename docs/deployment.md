@@ -166,6 +166,17 @@ A merge to `main` deploys both apps. The `ci.yml` workflow only tests and builds
 
 The two deploys finish separately, so each side must keep working with the other's previous version: the API keeps the routes the live site uses, and the site copes with an API that doesn't have a new route yet.
 
+### UCP profile requests
+
+The API scan target and UCP profile reader share an HTTP(S) hostname policy. It rejects credentials,
+non-default ports, IP literals, and reserved or internal names. The UCP profile reader checks each
+redirect before making the next request, with a cap of three requests per chain, including the initial GET.
+It does not resolve DNS itself or pin a resolved address. The deployed API Worker uses global `fetch`
+and relies on [Cloudflare's outbound IP protections](https://developers.cloudflare.com/workers/runtime-apis/fetch/#outbound-fetch-ip-protections)
+to reject requests to private or internal addresses after resolution. Offline tests exercise the URL
+and redirect rules, not DNS or egress in a deployed Worker. Other runtimes must enforce their own
+outbound network policy if they reuse the reader.
+
 ### Nightly rescans
 
 All times are UTC. The 01:45 run freezes the visible store and subscriber domain list, with no email addresses in the plan. It sorts by least recently **attempted**, not last successfully ranked. A store with only v1 results still gets a turn. Hidden-only domains are not visited.

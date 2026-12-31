@@ -42,7 +42,7 @@ describe("catalog-eligibility check", () => {
       "/policies/privacy-policy": toHome,
       "/policies/refund-policy": toHome,
     };
-    const alone = await runCheck(catalogEligibilityCheck, ctxFor(brand));
+    const alone = await runCheck(catalogEligibilityCheck, ctxFor(brand, "https://store.dev"));
     // Synthetic edge: the storefront redirects policy paths home and advertises no shop origin.
     expect(alone.unscored).toBe("no-sample");
     expect(alone.detail).toMatch(/couldn't check the Shopify store behind the storefront/i);
@@ -58,29 +58,29 @@ describe("catalog-eligibility check", () => {
             body: fixture("ucp-profile", "profile-hydrogen.json"),
             headers: { "content-type": "application/json" },
           },
-          "https://checkout.example.com/": page("home-shopify-theme.html"),
-          "https://checkout.example.com/policies/terms-of-service": page("policy-shopify-theme.html"),
-          "https://checkout.example.com/policies/privacy-policy": page("policy-hydrogen-theme.html"),
-          "https://checkout.example.com/policies/refund-policy": page("policy-hydrogen.html"),
+          "https://checkout.store.dev/": page("home-shopify-theme.html"),
+          "https://checkout.store.dev/policies/terms-of-service": page("policy-shopify-theme.html"),
+          "https://checkout.store.dev/policies/privacy-policy": page("policy-hydrogen-theme.html"),
+          "https://checkout.store.dev/policies/refund-policy": page("policy-hydrogen.html"),
         },
-        "https://example.com",
+        "https://store.dev",
         calls,
       ),
     );
-    expect(calls).toContain("https://checkout.example.com/policies/refund-policy");
+    expect(calls).toContain("https://checkout.store.dev/policies/refund-policy");
     expect(headless.score).toBe(100);
     expect(headless.evidence).toMatchObject({
       policies: [
         {
           handle: "terms-of-service",
-          foundAt: "https://checkout.example.com/policies/terms-of-service",
+          foundAt: "https://checkout.store.dev/policies/terms-of-service",
           checked: [
-            { url: "https://example.com/policies/terms-of-service", answer: "redirected", finalUrl: "https://example.com/" },
-            { url: "https://checkout.example.com/policies/terms-of-service", answer: "found" },
+            { url: "https://store.dev/policies/terms-of-service", answer: "redirected", finalUrl: "https://store.dev/" },
+            { url: "https://checkout.store.dev/policies/terms-of-service", answer: "found" },
           ],
         },
-        { handle: "privacy-policy", foundAt: "https://checkout.example.com/policies/privacy-policy" },
-        { handle: "refund-policy", foundAt: "https://checkout.example.com/policies/refund-policy" },
+        { handle: "privacy-policy", foundAt: "https://checkout.store.dev/policies/privacy-policy" },
+        { handle: "refund-policy", foundAt: "https://checkout.store.dev/policies/refund-policy" },
       ],
     });
   });
@@ -92,14 +92,17 @@ describe("catalog-eligibility check", () => {
   it("counts a same-site redirect to the store's own page named for the policy", async () => {
     const r = await runCheck(
       catalogEligibilityCheck,
-      ctxFor({
-        "/": page("home-shopify-theme.html"),
-        "/.well-known/ucp": shopProfile,
-        "/policies/terms-of-service": moved("/pages/terms-and-conditions"),
-        "/pages/terms-and-conditions": page("own-page-terms.html"),
-        "/policies/privacy-policy": moved("https://www.example.com/pages/privacy-notice"),
-        "https://www.example.com/pages/privacy-notice": page("own-page-privacy.html"),
-      }),
+      ctxFor(
+        {
+          "/": page("home-shopify-theme.html"),
+          "/.well-known/ucp": shopProfile,
+          "/policies/terms-of-service": moved("/pages/terms-and-conditions"),
+          "/pages/terms-and-conditions": page("own-page-terms.html"),
+          "/policies/privacy-policy": moved("https://www.store.dev/pages/privacy-notice"),
+          "https://www.store.dev/pages/privacy-notice": page("own-page-privacy.html"),
+        },
+        "https://store.dev",
+      ),
     );
     expect(r.score).toBe(50);
     expect(r.detail).toMatch(/Missing: refund policy \(/);
@@ -108,13 +111,13 @@ describe("catalog-eligibility check", () => {
       policies: [
         {
           handle: "terms-of-service",
-          foundAt: "https://example.com/pages/terms-and-conditions",
-          checked: [{ answer: "redirected-named", finalUrl: "https://example.com/pages/terms-and-conditions" }],
+          foundAt: "https://store.dev/pages/terms-and-conditions",
+          checked: [{ answer: "redirected-named", finalUrl: "https://store.dev/pages/terms-and-conditions" }],
         },
         {
           handle: "privacy-policy",
-          foundAt: "https://www.example.com/pages/privacy-notice",
-          checked: [{ answer: "redirected-named", finalUrl: "https://www.example.com/pages/privacy-notice" }],
+          foundAt: "https://www.store.dev/pages/privacy-notice",
+          checked: [{ answer: "redirected-named", finalUrl: "https://www.store.dev/pages/privacy-notice" }],
         },
         { handle: "refund-policy", foundAt: null, checked: [{ answer: "http-404" }] },
       ],
@@ -124,16 +127,19 @@ describe("catalog-eligibility check", () => {
   it("doesn't count a redirect to a page that doesn't name the policy, or to another site", async () => {
     const r = await runCheck(
       catalogEligibilityCheck,
-      ctxFor({
-        "/": page("home-shopify-theme.html"),
-        "/.well-known/ucp": shopProfile,
-        "/policies/terms-of-service": moved("/pages/terms-and-conditions"),
-        "/pages/terms-and-conditions": page("own-page-terms.html"),
-        // The terms page names neither refunds nor returns.
-        "/policies/refund-policy": moved("/pages/terms-and-conditions"),
-        "/policies/privacy-policy": moved("https://legal.example.net/pages/privacy-notice"),
-        "https://legal.example.net/pages/privacy-notice": page("own-page-privacy.html"),
-      }),
+      ctxFor(
+        {
+          "/": page("home-shopify-theme.html"),
+          "/.well-known/ucp": shopProfile,
+          "/policies/terms-of-service": moved("/pages/terms-and-conditions"),
+          "/pages/terms-and-conditions": page("own-page-terms.html"),
+          // The terms page names neither refunds nor returns.
+          "/policies/refund-policy": moved("/pages/terms-and-conditions"),
+          "/policies/privacy-policy": moved("https://legal.other-store.dev/pages/privacy-notice"),
+          "https://legal.other-store.dev/pages/privacy-notice": page("own-page-privacy.html"),
+        },
+        "https://store.dev",
+      ),
     );
     expect(r.score).toBe(25);
     expect(r.detail).toMatch(/Missing: privacy policy, refund policy/);
@@ -162,12 +168,15 @@ describe("catalog-eligibility check", () => {
   it("doesn't count a not-found page served with HTTP 200", async () => {
     const r = await runCheck(
       catalogEligibilityCheck,
-      ctxFor({
-        "/": page("home-shopify-theme.html"),
-        "/.well-known/ucp": shopProfile,
-        ...policies,
-        "/policies/refund-policy": page("not-found-shopify-theme.html"),
-      }),
+      ctxFor(
+        {
+          "/": page("home-shopify-theme.html"),
+          "/.well-known/ucp": shopProfile,
+          ...policies,
+          "/policies/refund-policy": page("not-found-shopify-theme.html"),
+        },
+        "https://store.dev",
+      ),
     );
     expect(r.score).toBe(50);
     expect(r.detail).toMatch(/Missing: refund policy/);
@@ -192,15 +201,15 @@ describe("catalog-eligibility check", () => {
   });
 
   const limited = { body: "", status: 429, headers: { "retry-after": "600" } };
-  /** A headless storefront whose profile hands carts to checkout.example.com; every policy is on the brand domain. */
+  /** A headless storefront whose profile hands carts to checkout.store.dev; every policy is on the brand domain. */
   const headlessStore = (shopHome: RouteMap[string]): RouteMap => ({
     "/": page("home-shopify-theme.html"),
     "/.well-known/ucp": {
       body: fixture("ucp-profile", "profile-hydrogen.json"),
       headers: { "content-type": "application/json" },
     },
-    "https://checkout.example.com/": shopHome,
-    "https://checkout.example.com/password": "<html>Password</html>",
+    "https://checkout.store.dev/": shopHome,
+    "https://checkout.store.dev/password": "<html>Password</html>",
     ...policies,
   });
 
@@ -209,11 +218,11 @@ describe("catalog-eligibility check", () => {
     [
       "shows a password page",
       { body: "", status: 302, headers: { location: "/password" } },
-      { passed: false, score: 0, evidence: { passwordAt: ["https://checkout.example.com"] } },
+      { passed: false, score: 0, evidence: { passwordAt: ["https://checkout.store.dev"] } },
     ],
     ["loads normally", page("home-shopify-theme.html"), { passed: true, score: 100 }],
   ])("checks the Shopify store behind a headless profile: when its homepage %s", async (_, shopHome, expected) => {
-    const r = await runCheck(catalogEligibilityCheck, ctxFor(headlessStore(shopHome)));
+    const r = await runCheck(catalogEligibilityCheck, ctxFor(headlessStore(shopHome), "https://store.dev"));
     expect(r).toMatchObject(expected);
     if (r.unscored) expect(r.detail).not.toMatch(/No storefront password/);
   });
@@ -221,10 +230,10 @@ describe("catalog-eligibility check", () => {
   it("is unscored when the UCP profile is rate-limited, since the Shopify store behind the storefront is unknown", async () => {
     const r = await runCheck(
       catalogEligibilityCheck,
-      ctxFor({ "/": page("home-shopify-theme.html"), "/.well-known/ucp": limited, ...policies }),
+      ctxFor({ "/": page("home-shopify-theme.html"), "/.well-known/ucp": limited, ...policies }, "https://store.dev"),
     );
     expect(r.unscored).toBe("rate-limited");
-    expect(r.evidence).toMatchObject({ blockedUrl: "https://example.com/.well-known/ucp" });
+    expect(r.evidence).toMatchObject({ blockedUrl: "https://store.dev/.well-known/ucp" });
   });
 
   it("is unscored when the homepage answers with a server error, since the password page wasn't seen", async () => {
@@ -236,17 +245,20 @@ describe("catalog-eligibility check", () => {
   it("fails on a missing policy without claiming there's no password, and lists what it couldn't check", async () => {
     const r = await runCheck(
       catalogEligibilityCheck,
-      ctxFor({
-        ...headlessStore(limited),
-        "/policies/privacy-policy": { body: "Not found", status: 404 },
-        "/policies/refund-policy": limited,
-      }),
+      ctxFor(
+        {
+          ...headlessStore(limited),
+          "/policies/privacy-policy": { body: "Not found", status: 404 },
+          "/policies/refund-policy": limited,
+        },
+        "https://store.dev",
+      ),
     );
     expect(r.unscored).toBeUndefined();
     expect(r.passed).toBe(false);
     expect(r.score).toBe(25);
     expect(r.detail).not.toMatch(/No storefront password/);
-    expect(r.detail).toMatch(/^Couldn't check https:\/\/checkout\.example\.com for a storefront password\. /);
+    expect(r.detail).toMatch(/^Couldn't check https:\/\/checkout\.store\.dev for a storefront password\. /);
     expect(r.detail).toMatch(/Missing: privacy policy \(/);
     expect(r.detail).toMatch(/Couldn't check: refund policy\.$/);
     expect(r.fixHint).toMatch(/Settings > Policies\): privacy policy\./);
@@ -254,7 +266,10 @@ describe("catalog-eligibility check", () => {
 
   it("fails when a required policy is missing and names it", async () => {
     const { "/policies/refund-policy": _refund, ...twoPolicies } = policies;
-    const r = await runCheck(catalogEligibilityCheck, ctxFor({ "/": page("home-shopify-theme.html"), "/.well-known/ucp": shopProfile, ...twoPolicies }));
+    const r = await runCheck(
+      catalogEligibilityCheck,
+      ctxFor({ "/": page("home-shopify-theme.html"), "/.well-known/ucp": shopProfile, ...twoPolicies }, "https://store.dev"),
+    );
     expect(r.passed).toBe(false);
     expect(r.score).toBe(50);
     expect(r.fixHint).toMatch(/refund policy/);

@@ -1,5 +1,7 @@
 import type { CheckContext } from "../types.js";
-import { blockOf, fetchText, httpStatusText, type Block } from "./http.js";
+import { ucpLinkOf, type UcpLink } from "./home.js";
+import { blockOf, fetchText, httpStatusText, MAX_REDIRECT_REQUESTS, type Block, type Fetched } from "./http.js";
+import { parsePublicHttpUrl } from "./public-url.js";
 
 /**
  * UCP business profile, version 2026-08-25
@@ -83,10 +85,45 @@ export function readUcpProfile(url: string, json: Json): UcpProfile {
 
 /** Fetch and read /.well-known/ucp on the store's own domain. */
 export async function loadUcp(ctx: Pick<CheckContext, "origin" | "fetch">): Promise<UcpLoad> {
-  const url = new URL(UCP_WELL_KNOWN, ctx.origin).toString();
-  const res = await fetchText(ctx, url);
-  const block = blockOf(res);
-  if (block) return { kind: "blocked", block };
+  const url = parsePublicHttpUrl(UCP_WELL_KNOWN, ctx.origin);
+  if (!url) return { kind: "missing", url: UCP_WELL_KNOWN, status: 0, detail: "The profile URL is not a public HTTP or HTTPS URL" };
+  return fetchUcp(ctx, url.href);
+}
+
+async function fetchUcp(ctx: Pick<CheckContext, "fetch">, url: string): Promise<UcpLoad> {
+  let current = url;
+  let seen: Set<string> | undefined;
+  for (;;) {
+    const res = await fetchText(ctx, current, { redirect: "manual" });
+    const block = blockOf(res);
+    if (block) return { kind: "blocked", block };
+    if (res.status !== 301 && res.status !== 302 && res.status !== 303 && res.status !== 307 && res.status !== 308) {
+      return readUcpResponse(url, res);
+    }
+    const location = res.headers.get("location");
+    if (!location) {
+      return { kind: "missing", url, status: res.status, detail: "A profile redirect has no Location header" };
+    }
+    const next = parsePublicHttpUrl(location, current);
+    if (!next) {
+      return { kind: "missing", url, status: res.status, detail: "A profile redirect points to a URL that isn't allowed" };
+    }
+    // Fragments don't change the HTTP request, so they don't make a distinct hop.
+    next.hash = "";
+    seen ??= new Set([url]);
+    if (seen.has(next.href)) {
+      return { kind: "missing", url, status: res.status, detail: "The profile redirects in a loop" };
+    }
+    if (seen.size >= MAX_REDIRECT_REQUESTS) {
+      return { kind: "missing", url, status: res.status, detail: "The profile has too many redirects" };
+    }
+    current = next.href;
+    seen.add(current);
+  }
+}
+
+/** Keep the originally requested URL so the discovery check can reuse this result. */
+function readUcpResponse(url: string, res: Fetched): UcpLoad {
   if (res.status < 200 || res.status >= 300) {
     return { kind: "missing", url, status: res.status, detail: `${url} answered ${httpStatusText(res)}` };
   }
@@ -98,6 +135,45 @@ export async function loadUcp(ctx: Pick<CheckContext, "origin" | "fetch">): Prom
   } catch {
     return { kind: "missing", url, status: res.status, detail: `${url} is not JSON` };
   }
+}
+
+interface UcpDiscovery {
+  outcome: { kind: "valid" | "invalid" } | { kind: "blocked"; reason: Block["reason"] };
+  link: (Omit<UcpLink, "href"> & { href?: string }) | null;
+  detail: string;
+}
+
+/** Verify the homepage's link without re-requesting the canonical profile. */
+export async function checkUcpDiscovery(
+  ctx: Pick<CheckContext, "fetch">,
+  home: Fetched,
+  canonical: Exclude<UcpLoad, { kind: "blocked" }>,
+): Promise<UcpDiscovery> {
+  const link = ucpLinkOf(home);
+  if (!link) return { outcome: { kind: "invalid" }, link, detail: 'no rel="ucp" link' };
+
+  const source = link.source === "header" ? "the Link header" : "a <link> tag";
+  const advertised = `rel="ucp" in ${source}`;
+  const url = parsePublicHttpUrl(link.href);
+  if (!url) {
+    return {
+      outcome: { kind: "invalid" },
+      link: { source: link.source, version: link.version },
+      detail: `${advertised} has a target URL that isn't allowed`,
+    };
+  }
+
+  // A fragment doesn't change the HTTP request; the origin, path and query do.
+  url.hash = "";
+  const canonicalUrl = canonical.kind === "ok" ? canonical.profile.url : canonical.url;
+  const target = url.href === canonicalUrl ? canonical : await fetchUcp(ctx, url.href);
+  if (target.kind === "blocked") {
+    return { outcome: { kind: "blocked", reason: target.block.reason }, link, detail: `${advertised} couldn't be checked` };
+  }
+  if (target.kind === "ok" && target.profile.missing.length === 0) {
+    return { outcome: { kind: "valid" }, link, detail: `${advertised} points to a valid UCP profile` };
+  }
+  return { outcome: { kind: "invalid" }, link, detail: `${advertised} doesn't lead to a valid UCP profile` };
 }
 
 /** MCP endpoints advertised by the profile's services. */

@@ -55,7 +55,7 @@ Scans run in the visitor's browser (`src/components/ScanButton.tsx`, `src/lib/sc
    - Embed badge code (copy button; the code is only rendered after a click, so crawlers never read its URLs)
 7. **CTA card** — "Built on Hydrogen? Get these issues fixed automatically with [Weaverse →]"
 
-Information-only checks (severity `info`) are listed in an "Emerging protocols" panel under the check list, with notes for x402/MPP and signed agents. The header links the stored scan's methodology: "Methodology v2.2, Dec 2026" for new scans, v2.1 or v2 for earlier December scans, or a re-scan prompt for scans stored before v2. A product page the scanner couldn't sample and policies it couldn't verify appear as "Couldn't check", not as fixes.
+Information-only checks (severity `info`) are listed in an "Emerging protocols" panel under the check list, with notes for x402/MPP and signed agents. The header links the stored scan's methodology: "Methodology v2.3, Dec 2026" for new scans, v2.2, v2.1 or v2 for earlier December scans, or a re-scan prompt for scans stored before v2. A product page the scanner couldn't sample and policies it couldn't verify appear as "Couldn't check", not as fixes.
 
 ### `/methodology`
 

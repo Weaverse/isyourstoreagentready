@@ -4,6 +4,8 @@ import { redactLocation } from "../src/util/http.js";
 import { runCheck } from "../src/index.js";
 import { ctxFor, fixture, type RouteMap } from "./helpers/mock-fetch.js";
 
+const origin = "https://store.dev";
+
 const liquidStore = (extra: RouteMap = {}): RouteMap => ({
   "/sitemap.xml": fixture("cart-permalink", "sitemap.xml"),
   "/products/wool-runner": fixture("cart-permalink", "pdp-liquid-product-group.html"),
@@ -35,18 +37,19 @@ describe("cart-permalink check", () => {
       ctxFor(
         liquidStore({
           "/.well-known/ucp": ucpProfile,
-          "/buy/30674260066384:1": redirect("https://example.com/cart/c/abc123?key=secret", 303),
+          "/buy/30674260066384:1": redirect("https://store.dev/cart/c/abc123?key=secret", 303),
         }),
+        origin,
       ),
     );
     expect(r.passed).toBe(true);
     expect(r.score).toBe(100);
     expect(r.evidence).toMatchObject({
-      sampledPdp: "https://example.com/products/wool-runner",
+      sampledPdp: "https://store.dev/products/wool-runner",
       variantId: "30674260066384",
       variantSource: "products-js",
-      permalinkEndpoint: "https://example.com/buy",
-      attempts: [{ via: "ucp", outcome: "handoff", location: "https://example.com/cart/…" }],
+      permalinkEndpoint: "https://store.dev/buy",
+      attempts: [{ via: "ucp", outcome: "handoff", location: "https://store.dev/cart/…" }],
     });
     expect(JSON.stringify(r.evidence)).not.toContain("secret");
   });
@@ -54,7 +57,7 @@ describe("cart-permalink check", () => {
   it("falls back to /cart/{id}:1 when no UCP permalink endpoint is advertised", async () => {
     const r = await runCheck(
       cartPermalinkCheck,
-      ctxFor(liquidStore({ "/cart/30674260066384:1": redirect("https://example.com/checkouts/cn/abc123") })),
+      ctxFor(liquidStore({ "/cart/30674260066384:1": redirect("https://store.dev/checkouts/cn/abc123") }), origin),
     );
     expect(r.passed).toBe(true);
     expect(r.score).toBe(90);
@@ -70,20 +73,24 @@ describe("cart-permalink check", () => {
           "/buy/30674260066384:1": { body: "Not found", status: 404 },
           "/cart/30674260066384:1": redirect("/checkouts/cn/abc123"),
         }),
+        origin,
       ),
     );
     expect(r.score).toBe(60);
-    expect(r.detail).toMatch(/The UCP permalink https:\/\/example\.com\/buy\/30674260066384:1 answered HTTP 404/);
+    expect(r.detail).toMatch(/The UCP permalink https:\/\/store\.dev\/buy\/30674260066384:1 answered HTTP 404/);
   });
 
   it("uses the add-to-cart form's variant on a Hydrogen product page", async () => {
     const r = await runCheck(
       cartPermalinkCheck,
-      ctxFor({
-        "/sitemap.xml": fixture("cart-permalink", "sitemap.xml"),
-        "/products/wool-runner": fixture("cart-permalink", "pdp-hydrogen.html"),
-        "/cart/50283605098803:1": redirect("https://checkout.example.dev/cart/c/tok?key=k"),
-      }),
+      ctxFor(
+        {
+          "/sitemap.xml": fixture("cart-permalink", "sitemap.xml"),
+          "/products/wool-runner": fixture("cart-permalink", "pdp-hydrogen.html"),
+          "/cart/50283605098803:1": redirect("https://checkout.store.dev/cart/c/tok?key=k"),
+        },
+        origin,
+      ),
     );
     expect(r.passed).toBe(true);
     expect(r.evidence).toMatchObject({ variantSource: "product-form" });
@@ -97,6 +104,7 @@ describe("cart-permalink check", () => {
           "/cart/30674260066384:1": redirect("/en-us/cart/30674260066384:1", 301),
           "/en-us/cart/30674260066384:1": redirect("/checkouts/cn/xyz"),
         }),
+        origin,
       ),
     );
     expect(r.passed).toBe(true);
@@ -105,7 +113,7 @@ describe("cart-permalink check", () => {
   it("fails when the store rejects the permalink for a real variant", async () => {
     const r = await runCheck(
       cartPermalinkCheck,
-      ctxFor(liquidStore({ "/cart/30674260066384:1": { body: "Gone", status: 410 } })),
+      ctxFor(liquidStore({ "/cart/30674260066384:1": { body: "Gone", status: 410 } }), origin),
     );
     expect(r.passed).toBe(false);
     expect(r.unscored).toBeUndefined();
@@ -121,6 +129,7 @@ describe("cart-permalink check", () => {
           "/buy/30674260066384:1": buy,
           "/cart/30674260066384:1": { body: "Not found", status: 404 },
         }),
+        origin,
       );
 
     it("is unscored when /buy was rate-limited: a store may serve only its /buy endpoint", async () => {
@@ -144,7 +153,7 @@ describe("cart-permalink check", () => {
     // The endpoint is on the storefront's own domain, so Catalog eligibility
     // doesn't see the store behind it: the password still costs points here.
     it.each(["/password", "/en/password"])("fails with the password fix when /buy lands on %s", async (path) => {
-      const r = await runCheck(cartPermalinkCheck, withBuy(redirect(`https://shop.example.com${path}`)));
+      const r = await runCheck(cartPermalinkCheck, withBuy(redirect(`https://shop.store.dev${path}`)));
       expect(r.unscored).toBeUndefined();
       expect(r.passed).toBe(false);
       expect(r.score).toBe(0);
@@ -159,9 +168,10 @@ describe("cart-permalink check", () => {
       ctxFor(
         liquidStore({
           "/.well-known/ucp": ucpProfile,
-          "/buy/30674260066384:1": redirect(`https://shop.example.com${path}`),
+          "/buy/30674260066384:1": redirect(`https://shop.store.dev${path}`),
           "/cart/30674260066384:1": redirect("/checkouts/cn/abc123"),
         }),
+        origin,
       ),
     );
     expect(r.unscored).toBeUndefined();
@@ -180,41 +190,42 @@ describe("cart-permalink check", () => {
       ctxFor(
         liquidStore({
           "/.well-known/ucp": hydrogenProfile,
-          "https://checkout.example.com/buy/30674260066384:1": buy,
-          "https://checkout.example.com/": shopHome,
+          "https://checkout.store.dev/buy/30674260066384:1": buy,
+          "https://checkout.store.dev/": shopHome,
           "/cart/30674260066384:1": cart,
         }),
+        origin,
       );
-    const passwordHome = redirect("https://checkout.example.com/password");
+    const passwordHome = redirect("https://checkout.store.dev/password");
 
     it.each([
       // A password-protected Shopify store sends /buy links to its homepage.
-      ["redirects to the store's homepage", redirect("https://checkout.example.com/", 303), "https://checkout.example.com/"],
-      ["redirects to its password page", redirect("https://checkout.example.com/password"), "https://checkout.example.com/password"],
+      ["redirects to the store's homepage", redirect("https://checkout.store.dev/", 303), "https://checkout.store.dev/"],
+      ["redirects to its password page", redirect("https://checkout.store.dev/password"), "https://checkout.store.dev/password"],
       // The location is redacted to /en/… in the detail; the password is read before that.
-      ["redirects to its localized password page", redirect("https://checkout.example.com/en/password"), "https://checkout.example.com/en/…"],
+      ["redirects to its localized password page", redirect("https://checkout.store.dev/en/password"), "https://checkout.store.dev/en/…"],
     ])("is left out of the score when /buy %s", async (_, buy, location) => {
       const r = await runCheck(
         cartPermalinkCheck,
-        behind(buy, redirect("https://checkout.example.com/password"), passwordHome),
+        behind(buy, redirect("https://checkout.store.dev/password"), passwordHome),
       );
       expect(r.unscored).toBe("password");
       expect(r.detail).toBe(
-        `Couldn't check: GET https://checkout.example.com/buy/30674260066384:1 redirected to ${location} instead of a cart or checkout, and checkout.example.com shows a storefront password page. This check is left out of the score.`,
+        `Couldn't check: GET https://checkout.store.dev/buy/30674260066384:1 redirected to ${location} instead of a cart or checkout, and checkout.store.dev shows a storefront password page. This check is left out of the score.`,
       );
       expect(r.fixHint).toMatch(/^Remove the storefront password .* The password counts once, under Shopify Catalog eligibility\.$/);
-      expect(r.evidence).toMatchObject({ passwordAt: "checkout.example.com" });
+      expect(r.evidence).toMatchObject({ passwordAt: "checkout.store.dev" });
     });
 
     it.each([
-      ["redirects to the store's homepage", redirect("https://checkout.example.com/", 303)],
-      ["redirects to its localized password page", redirect("https://checkout.example.com/en/password")],
+      ["redirects to the store's homepage", redirect("https://checkout.store.dev/", 303)],
+      ["redirects to its localized password page", redirect("https://checkout.store.dev/en/password")],
     ])("passes at 90 without blaming /buy when it %s and /cart hands off", async (_, buy) => {
       const r = await runCheck(cartPermalinkCheck, behind(buy, redirect("/checkouts/cn/abc123"), passwordHome));
       expect(r.passed).toBe(true);
       expect(r.score).toBe(90);
       expect(r.detail).toMatch(
-        /The UCP permalink https:\/\/checkout\.example\.com\/buy\/30674260066384:1 couldn't be checked, because checkout\.example\.com shows a storefront password page\.$/,
+        /The UCP permalink https:\/\/checkout\.store\.dev\/buy\/30674260066384:1 couldn't be checked, because checkout\.store\.dev shows a storefront password page\.$/,
       );
       expect(r.fixHint).toMatch(/counts once, under Shopify Catalog eligibility/);
     });
@@ -225,7 +236,7 @@ describe("cart-permalink check", () => {
       ["answers 404 and so does /cart", { body: "Not found", status: 404 }, { body: "Not found", status: 404 }, 0],
       [
         "redirects to an unrelated page",
-        redirect("https://checkout.example.com/collections/all", 303),
+        redirect("https://checkout.store.dev/collections/all", 303),
         { body: "Not found", status: 404 },
         0,
       ],
@@ -239,7 +250,7 @@ describe("cart-permalink check", () => {
     it("still fails when that store's homepage shows no password page", async () => {
       const r = await runCheck(
         cartPermalinkCheck,
-        behind(redirect("https://checkout.example.com/", 303), { body: "Not found", status: 404 }, "<html>Shop</html>"),
+        behind(redirect("https://checkout.store.dev/", 303), { body: "Not found", status: 404 }, "<html>Shop</html>"),
       );
       expect(r.unscored).toBeUndefined();
       expect(r.score).toBe(0);
@@ -249,14 +260,14 @@ describe("cart-permalink check", () => {
 
   describe("when the UCP profile can't be read, so the /buy endpoint is unknown", () => {
     const withProfile = (profile: RouteMap[string], cart: RouteMap[string]) =>
-      ctxFor(liquidStore({ "/.well-known/ucp": profile, "/cart/30674260066384:1": cart }));
+      ctxFor(liquidStore({ "/.well-known/ucp": profile, "/cart/30674260066384:1": cart }), origin);
     const limited = { body: "", status: 429, headers: { "retry-after": "600" } };
 
     it("is unscored when the profile is rate-limited and /cart answers 404", async () => {
       const r = await runCheck(cartPermalinkCheck, withProfile(limited, { body: "Not found", status: 404 }));
       expect(r.unscored).toBe("rate-limited");
       expect(r.evidence).toMatchObject({
-        blockedUrl: "https://example.com/.well-known/ucp",
+        blockedUrl: "https://store.dev/.well-known/ucp",
         attempts: [{ via: "cart", outcome: "status", status: 404 }],
       });
     });
@@ -288,11 +299,12 @@ describe("cart-permalink check", () => {
           "/buy/30674260066384:1": { body: "", status: 429, headers: { "retry-after": "600" } },
           "/cart/30674260066384:1": redirect("/checkouts/cn/abc123"),
         }),
+        origin,
       ),
     );
     expect(r.passed).toBe(true);
     expect(r.score).toBe(90);
-    expect(r.detail).toMatch(/The UCP permalink https:\/\/example\.com\/buy\/30674260066384:1 couldn't be checked \(HTTP 429\)/);
+    expect(r.detail).toMatch(/The UCP permalink https:\/\/store\.dev\/buy\/30674260066384:1 couldn't be checked \(HTTP 429\)/);
     expect(r.fixHint).toBeUndefined();
   });
 
@@ -308,6 +320,7 @@ describe("cart-permalink check", () => {
           "/": redirect("/password"),
           "/password": "<html>Opening soon</html>",
         }),
+        origin,
       ),
     );
     expect(r.passed).toBe(false);
@@ -320,7 +333,7 @@ describe("cart-permalink check", () => {
   it("is unscored when the sitemap is rate-limited", async () => {
     const r = await runCheck(
       cartPermalinkCheck,
-      ctxFor({ "/sitemap.xml": { body: "", status: 429 } }),
+      ctxFor({ "/sitemap.xml": { body: "", status: 429 } }, origin),
     );
     expect(r.unscored).toBe("rate-limited");
   });
@@ -328,10 +341,13 @@ describe("cart-permalink check", () => {
   it("is unscored when no variant ID can be found", async () => {
     const r = await runCheck(
       cartPermalinkCheck,
-      ctxFor({
-        "/sitemap.xml": fixture("cart-permalink", "sitemap.xml"),
-        "/products/wool-runner": fixture("cart-permalink", "pdp-liquid-product-group.html"),
-      }),
+      ctxFor(
+        {
+          "/sitemap.xml": fixture("cart-permalink", "sitemap.xml"),
+          "/products/wool-runner": fixture("cart-permalink", "pdp-liquid-product-group.html"),
+        },
+        origin,
+      ),
     );
     expect(r.unscored).toBe("no-sample");
   });
@@ -339,10 +355,10 @@ describe("cart-permalink check", () => {
 
 describe("redactLocation", () => {
   it("keeps the path up to the cart or checkout segment and drops tokens", () => {
-    expect(redactLocation(new URL("https://shop.example.com/en-vn/checkouts/cn/tok123?key=s"))).toBe(
-      "https://shop.example.com/en-vn/checkouts/…",
+    expect(redactLocation(new URL("https://shop.store.dev/en-vn/checkouts/cn/tok123?key=s"))).toBe(
+      "https://shop.store.dev/en-vn/checkouts/…",
     );
     expect(redactLocation(new URL("https://shop.app/checkout/1104/cn/tok?_r=x"))).toBe("https://shop.app/checkout/…");
-    expect(redactLocation(new URL("https://shop.example.com/password"))).toBe("https://shop.example.com/password");
+    expect(redactLocation(new URL("https://shop.store.dev/password"))).toBe("https://shop.store.dev/password");
   });
 });

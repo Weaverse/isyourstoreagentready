@@ -1,9 +1,8 @@
 import type { CheckContext } from "../types.js";
 import { fetchHome } from "./home.js";
-import { blockOf, fetchText, isPasswordPage, redactLocation, type Block, type Fetched } from "./http.js";
+import { blockOf, fetchText, isPasswordPage, MAX_REDIRECT_REQUESTS, redactLocation, type Block, type Fetched } from "./http.js";
 
 const CART_OR_CHECKOUT_RE = /(?:^|\/)(?:carts?|checkouts?)(?:\/|$)/i;
-const MAX_HOPS = 3;
 
 export type PermalinkProbe =
   | { kind: "blocked"; block: Block }
@@ -24,7 +23,7 @@ export async function probePermalink(
   const permalinkPath = new URL(permalink).pathname;
   let current = permalink;
   let lastStatus = 0;
-  for (let hop = 0; hop < MAX_HOPS; hop++) {
+  for (let hop = 0; hop < MAX_REDIRECT_REQUESTS; hop++) {
     const res = await fetchText(ctx, current, { redirect: "manual" });
     const block = blockOf(res);
     if (block) return { kind: "blocked", block };

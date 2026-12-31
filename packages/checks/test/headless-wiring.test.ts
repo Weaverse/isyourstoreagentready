@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { headlessWiringCheck } from "../src/headless-wiring.js";
 import { runCheck } from "../src/index.js";
-import { ctxFor, fixture, type RouteMap } from "./helpers/mock-fetch.js";
+import { ctxFor as createContext, fixture, type RouteMap } from "./helpers/mock-fetch.js";
+
+function ctxFor(routes: RouteMap, origin = "https://store.dev", calls?: string[]) {
+  return createContext(routes, origin, calls);
+}
 
 const LINK_HEADER = '</.well-known/ucp>; rel="ucp"; version="2026-08-25"';
 const ucp = (name = "profile-shopify-2026-08-25.json") => ({
@@ -23,6 +27,7 @@ const catalog: RouteMap = {
 
 describe("headless-wiring check", () => {
   it("passes a Shopify theme: profile, rel=ucp and the /buy permalink all work on the domain", async () => {
+    const calls: string[] = [];
     const r = await runCheck(
       headlessWiringCheck,
       ctxFor({
@@ -30,10 +35,85 @@ describe("headless-wiring check", () => {
         "/": page("<html><script>Shopify.theme = {}</script></html>", { "powered-by": "Shopify", link: LINK_HEADER }),
         "/.well-known/ucp": ucp(),
         "/buy/30674260066384:1": redirect("/cart/c/abc?key=k"),
-      }),
+      }, undefined, calls),
     );
     expect(r.score).toBe(100);
+    expect(calls.filter((url) => url === "https://store.dev/.well-known/ucp")).toHaveLength(1);
     expect(r.evidence).toMatchObject({ stack: "liquid", profileOnDomain: true, permalink: { outcome: "handoff" } });
+  });
+
+  it.each([
+    ["404 from a Link header", page("<html></html>", { link: '</does-not-exist>; rel="ucp"' }), { body: "Not found", status: 404 }],
+    ["invalid shape from a <link> tag", page('<link rel="ucp" href="/does-not-exist">', {}), ucp("profile-flat.json")],
+  ])("scores 50, not 70, for %s when /buy fails", async (_, home, target) => {
+    const r = await runCheck(
+      headlessWiringCheck,
+      ctxFor({
+        ...catalog,
+        "/": home,
+        "/.well-known/ucp": ucp(),
+        "/does-not-exist": target,
+        "/buy/30674260066384:1": { body: "Not found", status: 404 },
+      }),
+    );
+    expect(r.score).toBe(50);
+    expect(r.passed).toBe(false);
+    expect(r.evidence).toMatchObject({ permalink: { status: 404 } });
+    expect(r.fixHint).toContain("/.well-known/ucp");
+  });
+
+  it("does not award discovery points for an invalid canonical profile or request it twice", async () => {
+    const calls: string[] = [];
+    const r = await runCheck(
+      headlessWiringCheck,
+      ctxFor({
+        "/": page('<link rel="ucp" href="/.well-known/ucp">', {}),
+        "/.well-known/ucp": ucp("profile-flat.json"),
+      }, undefined, calls),
+    );
+    expect(r.score).toBe(0);
+    expect(calls.filter((url) => url === "https://store.dev/.well-known/ucp")).toHaveLength(1);
+  });
+
+  it("fetches an advertised profile on another origin even at the canonical path", async () => {
+    const alternate = "https://profile.store.dev/.well-known/ucp";
+    const calls: string[] = [];
+    const r = await runCheck(
+      headlessWiringCheck,
+      ctxFor({
+        ...catalog,
+        "/": page(`<link rel="ucp" href="${alternate}">`, {}),
+        "/.well-known/ucp": ucp(),
+        [alternate]: ucp("profile-hydrogen.json"),
+        "/buy/30674260066384:1": redirect("/cart/c/abc?key=k"),
+      }, undefined, calls),
+    );
+    expect(r.score).toBe(100);
+    expect(calls.filter((url) => url.endsWith("/.well-known/ucp"))).toEqual([
+      "https://store.dev/.well-known/ucp",
+      alternate,
+    ]);
+  });
+
+  it.each([403, 429])("leaves out discovery on HTTP %s but still counts a broken /buy", async (status) => {
+    const r = await runCheck(
+      headlessWiringCheck,
+      ctxFor({
+        ...catalog,
+        "/": page('<link rel="ucp" href="/discovery">', {}),
+        "/.well-known/ucp": ucp(),
+        "/discovery": { body: "Temporarily unavailable", status },
+        "/buy/30674260066384:1": { body: "Not found", status: 404 },
+      }),
+    );
+    expect(r.unscored).toBeUndefined();
+    expect(r.score).toBe(63); // 50 profile points out of 50 + 30
+    expect(r.detail).toContain("couldn't be checked");
+    expect(r.evidence).toMatchObject({
+      profileOnDomain: true,
+      permalink: { status: 404 },
+      ucpDiscovery: { kind: "blocked", reason: status === 429 ? "rate-limited" : "blocked" },
+    });
   });
 
   it("fails a headless Next.js brand domain without the UCP profile and says to proxy it", async () => {
@@ -46,7 +126,7 @@ describe("headless-wiring check", () => {
     );
     expect(r.passed).toBe(false);
     expect(r.score).toBe(0);
-    expect(r.detail).toMatch(/No UCP profile on example\.com/);
+    expect(r.detail).toMatch(/No UCP profile on store\.dev/);
     expect(r.detail).toMatch(/Detected Next\.js/);
     expect(r.fixHint).toMatch(/Proxy \/\.well-known\/ucp and \/buy\/\* from this domain to your Shopify store/);
   });
@@ -58,7 +138,7 @@ describe("headless-wiring check", () => {
         ...catalog,
         "/": page("<html></html>", { "powered-by": "Shopify, Oxygen, Hydrogen" }),
         "/.well-known/ucp": ucp("profile-hydrogen.json"),
-        "https://checkout.example.com/buy/30674260066384:1": redirect("https://checkout.example.com/cart/c/tok"),
+        "https://checkout.store.dev/buy/30674260066384:1": redirect("https://checkout.store.dev/cart/c/tok"),
       }),
     );
     expect(r.score).toBe(80);
@@ -73,7 +153,7 @@ describe("headless-wiring check", () => {
         ...catalog,
         "/": page("<html></html>", { "x-powered-by": "Next.js" }),
         "/.well-known/ucp": ucp("profile-hydrogen.json"),
-        "https://checkout.example.com/buy/30674260066384:1": redirect("https://checkout.example.com/password"),
+        "https://checkout.store.dev/buy/30674260066384:1": redirect("https://checkout.store.dev/password"),
       }),
     );
     expect(r.score).toBe(50);
@@ -91,12 +171,12 @@ describe("headless-wiring check", () => {
     // doesn't see the store behind it: the password still costs the part.
     [
       "redirects to a password page that Catalog eligibility doesn't see",
-      { "/buy/30674260066384:1": redirect("https://shop.example.com/password") },
+      { "/buy/30674260066384:1": redirect("https://shop.store.dev/password") },
       /shows a password page, so agents' carts can't reach checkout/,
     ],
     [
       "redirects to a localized password page that Catalog eligibility doesn't see",
-      { "/buy/30674260066384:1": redirect("https://shop.example.com/en/password") },
+      { "/buy/30674260066384:1": redirect("https://shop.store.dev/en/password") },
       /shows a password page, so agents' carts can't reach checkout/,
     ],
   ])("still counts the /buy part when the permalink %s", async (_, buy, fix) => {
@@ -114,7 +194,7 @@ describe("headless-wiring check", () => {
       "loads",
       nextjsHome,
       71,
-      "the /buy permalink couldn't be checked, because checkout.example.com shows a storefront password page",
+      "the /buy permalink couldn't be checked, because checkout.store.dev shows a storefront password page",
       /Remove the storefront password from the Shopify store behind your \/buy permalinks .* The password counts once, under Shopify Catalog eligibility\.$/,
     ],
     // Without the homepage Catalog eligibility can't count the password, so the part still counts.
@@ -122,7 +202,7 @@ describe("headless-wiring check", () => {
       "is rate-limited",
       { body: "", status: 429, headers: { "retry-after": "600" } },
       63,
-      "the /buy permalink's store (checkout.example.com) shows a password page",
+      "the /buy permalink's store (checkout.store.dev) shows a password page",
       /Remove the storefront password: in Shopify admin/,
     ],
   ])(
@@ -133,15 +213,15 @@ describe("headless-wiring check", () => {
         ctxFor({
           "/": home,
           "/.well-known/ucp": ucp("profile-hydrogen.json"),
-          "https://checkout.example.com/": redirect("https://checkout.example.com/password"),
-          "https://checkout.example.com/password": page("<html>Opening soon</html>", {}),
+          "https://checkout.store.dev/": redirect("https://checkout.store.dev/password"),
+          "https://checkout.store.dev/password": page("<html>Opening soon</html>", {}),
         }),
       );
       expect(r.score).toBe(score);
       expect(r.detail).toContain(detail);
       expect(r.fixHint).toMatch(fix);
       if (score === 71) {
-        expect(r.evidence).toMatchObject({ permalink: { outcome: "password", passwordAt: "checkout.example.com" } });
+        expect(r.evidence).toMatchObject({ permalink: { outcome: "password", passwordAt: "checkout.store.dev" } });
       }
     },
   );
@@ -158,7 +238,7 @@ describe("headless-wiring check", () => {
       }),
     );
     expect(r.score).toBe(50);
-    expect(r.detail).toContain("the /buy permalink https://example.com/buy/30674260066384:1 redirected to https://example.com/password");
+    expect(r.detail).toContain("the /buy permalink https://store.dev/buy/30674260066384:1 redirected to https://store.dev/password");
     expect(r.fixHint).toMatch(/shows a password page, so agents' carts can't reach checkout/);
   });
 
@@ -181,8 +261,8 @@ describe("headless-wiring check", () => {
         ...catalog,
         "/": page("<html></html>", { "x-powered-by": "Next.js", link: LINK_HEADER }),
         "/.well-known/ucp": ucp("profile-hydrogen.json"),
-        "https://checkout.example.com/": { body: "", status: 429, headers: { "retry-after": "600" } },
-        "https://checkout.example.com/buy/30674260066384:1": redirect("https://checkout.example.com/cart/c/tok"),
+        "https://checkout.store.dev/": { body: "", status: 429, headers: { "retry-after": "600" } },
+        "https://checkout.store.dev/buy/30674260066384:1": redirect("https://checkout.store.dev/cart/c/tok"),
       }),
     );
     expect(r.score).toBe(100);

@@ -1,6 +1,6 @@
 import type { Check } from "./types.js";
 import { blockOf, blockedResult } from "./util/http.js";
-import { detectStack, fetchHome, STACK_LABELS, ucpLinkOf, type Stack } from "./util/home.js";
+import { detectStack, fetchHome, STACK_LABELS, type Stack } from "./util/home.js";
 import {
   catalogPasswordHost,
   describeProbe,
@@ -9,10 +9,10 @@ import {
   probePermalink,
   storefrontPassword,
 } from "./util/permalink.js";
-import { loadUcp } from "./util/ucp.js";
+import { checkUcpDiscovery, loadUcp } from "./util/ucp.js";
 import { sampleVariant } from "./util/variant.js";
 
-// The profile loads on the storefront domain 50, rel="ucp" is advertised 20,
+// The profile loads on the storefront domain 50, rel="ucp" resolves to a valid profile 20,
 // the profile's /buy permalink reaches checkout 30. Parts that couldn't be
 // tested are left out and the rest scaled to 100.
 const PROFILE_POINTS = 50;
@@ -105,15 +105,17 @@ export const headlessWiringCheck: Check = {
       fixes.push(PROFILE_FIX[stack]);
     }
 
-    const relUcp = homeLoaded ? ucpLinkOf(home) : null;
-    if (stack !== "unknown") {
-      available += REL_POINTS;
-      if (relUcp) {
-        points += REL_POINTS;
-        parts.push(`rel="ucp" is advertised in ${relUcp.source === "header" ? "the Link header" : "a <link> tag"}`);
-      } else {
-        parts.push('rel="ucp" is not advertised');
-        fixes.push(REL_FIX[stack]);
+    const discovery = homeLoaded ? await checkUcpDiscovery(ctx, home, ucp) : null;
+    if (discovery) {
+      parts.push(discovery.detail);
+      if (discovery.outcome.kind !== "blocked") available += REL_POINTS;
+      if (discovery.outcome.kind === "valid") points += REL_POINTS;
+      if (discovery.outcome.kind === "invalid" && stack !== "unknown") {
+        fixes.push(
+          discovery.link
+            ? 'Point the rel="ucp" link at /.well-known/ucp on this domain or correct its target so it serves a valid UCP profile.'
+            : REL_FIX[stack],
+        );
       }
     }
 
@@ -181,7 +183,8 @@ export const headlessWiringCheck: Check = {
       evidence: {
         stack: stack === "unknown" ? null : stack,
         profileOnDomain: profileOk,
-        relUcp,
+        relUcp: discovery?.link ?? null,
+        ucpDiscovery: discovery?.outcome ?? null,
         permalinkEndpoint: endpoint ?? null,
         permalink: permalinkEvidence,
       },

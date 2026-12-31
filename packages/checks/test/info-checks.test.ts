@@ -14,7 +14,7 @@ describe("emerging protocol checks (information only)", () => {
     const calls: string[] = [];
     const r = await runCheck(
       mcpCardCheck,
-      ctxFor({ "/.well-known/ucp": ucp }, "https://example.com", calls),
+      ctxFor({ "/.well-known/ucp": ucp }, "https://store.dev", calls),
     );
     expect(mcpCardCheck.severity).toBe("info");
     expect(r.passed).toBe(false);
@@ -33,11 +33,14 @@ describe("emerging protocol checks (information only)", () => {
     // The store at the profile's /buy endpoint (another host) shows a password page.
     const r = await runCheck(
       mcpCardCheck,
-      ctxFor({
-        "/.well-known/ucp": hydrogenUcp,
-        "https://checkout.example.com/": toPassword("https://checkout.example.com"),
-        "https://example-hydrogen.myshopify.com/api/ucp/mcp/server-card": toPassword("https://example-hydrogen.myshopify.com"),
-      }),
+      ctxFor(
+        {
+          "/.well-known/ucp": hydrogenUcp,
+          "https://checkout.store.dev/": toPassword("https://checkout.store.dev"),
+          "https://example-hydrogen.myshopify.com/api/ucp/mcp/server-card": toPassword("https://example-hydrogen.myshopify.com"),
+        },
+        "https://store.dev",
+      ),
     );
     expect(r.unscored).toBe("password");
     expect(r.detail).toBe(
@@ -50,10 +53,13 @@ describe("emerging protocol checks (information only)", () => {
     // This profile's /buy endpoint is the storefront itself, so Catalog eligibility doesn't check the store.
     const r = await runCheck(
       mcpCardCheck,
-      ctxFor({
-        "/.well-known/ucp": ucp,
-        "https://example-store.myshopify.com/api/ucp/mcp/server-card": toPassword("https://example-store.myshopify.com"),
-      }),
+      ctxFor(
+        {
+          "/.well-known/ucp": ucp,
+          "https://example-store.myshopify.com/api/ucp/mcp/server-card": toPassword("https://example-store.myshopify.com"),
+        },
+        "https://store.dev",
+      ),
     );
     expect(r.unscored).toBeUndefined();
     expect(r.passed).toBe(false);
@@ -67,7 +73,7 @@ describe("emerging protocol checks (information only)", () => {
   it("read AP2 from the UCP profile's capabilities", async () => {
     const profile = JSON.parse(ucp.body);
     profile.ucp.capabilities["dev.ucp.common.payment.ap2_mandate"] = [{ version: "2026-08-25" }];
-    const r = await runCheck(ap2Check, ctxFor({ "/.well-known/ucp": jsonDoc(profile) }));
+    const r = await runCheck(ap2Check, ctxFor({ "/.well-known/ucp": jsonDoc(profile) }, "https://store.dev"));
     expect(r.passed).toBe(true);
     expect(r.detail).toMatch(/ap2_mandate/);
   });

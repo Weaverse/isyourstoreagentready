@@ -4,6 +4,7 @@ import { runChangeDetection } from "../src/cron.js";
 import { scanStore } from "../src/scan.js";
 import type { Env } from "../src/env.js";
 import type { StoredScan } from "../src/storage.js";
+import { fixture, mockFetch, type RouteMap } from "../../../packages/checks/test/helpers/mock-fetch.js";
 
 const originalFetch = globalThis.fetch;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -87,7 +88,7 @@ describe("GET /scan", () => {
     };
     expect(body.target).toBe("https://shop.dev/");
     expect(body.meta.apiVersion).toBe("0.3.0");
-    expect(body.meta.methodology).toBe("v2.2");
+    expect(body.meta.methodology).toBe("v2.3");
     expect(body.meta.checksTotal).toBe(body.results.length);
     expect(body.meta.checksCovered).toBe(body.results.length);
     expect(body.meta.cached).toBe(false);
@@ -276,11 +277,7 @@ describe("change detection", () => {
     } as unknown as StoredScan;
   }
 
-  /** A subscriber to shop.dev whose history was scored before SCORING_REVISION. */
-  function subscriberBeforeRevision() {
-    const history: Record<string, HistoryRow> = {
-      "shop.dev": { last_overall: 59, last_grade: "D", last_critical_passed: 0 },
-    };
+  function subscriber(host: string, history: Record<string, HistoryRow> = {}) {
     const kv = new Map<string, string>();
     const env = {
       DB: historyDb(history),
@@ -294,7 +291,7 @@ describe("change detection", () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/api/contacts/list")) {
-        return new Response(JSON.stringify({ contacts: [{ email: "a@example.org", shopDomain: "shop.dev" }] }));
+        return Response.json({ contacts: [{ email: "a@example.org", shopDomain: host }] });
       }
       if (url.includes("/api/contacts/event")) {
         emails.push(JSON.parse(String(init?.body)).properties);
@@ -302,23 +299,97 @@ describe("change detection", () => {
       }
       throw new Error(`unexpected request ${url}`);
     }) as unknown as typeof fetch;
-    const run = (overall: number, unscored: Record<string, string> = {}) => {
-      const scan = storedScan(overall, unscored);
-      kv.set("cron:result:2026-12-10:shop.dev", JSON.stringify({ scanId: scan.id, retryAfter: null }));
+    const runScan = (scan: StoredScan, night = "2026-12-10") => {
+      kv.set(`cron:result:${night}:${host}`, JSON.stringify({ scanId: scan.id, retryAfter: null }));
       kv.set(`scan:${scan.id}`, JSON.stringify(scan));
-      return runChangeDetection(env, Date.parse("2026-12-10T05:15:00Z"));
+      return runChangeDetection(env, Date.parse(`${night}T05:15:00Z`));
     };
-    return { history, kv, emails, run };
+    return { history, kv, emails, runScan };
   }
+
+  /** A subscriber to shop.dev whose history was scored before SCORING_REVISION. */
+  function subscriberBeforeRevision() {
+    const sub = subscriber("shop.dev", {
+      "shop.dev": { last_overall: 59, last_grade: "D", last_critical_passed: 0 },
+    });
+    return {
+      ...sub,
+      run: (overall: number, unscored?: Record<string, string>) => sub.runScan(storedScan(overall, unscored)),
+    };
+  }
+
+  it("keeps the original alert baseline through a transient UCP discovery block", async () => {
+    const host = "store.dev";
+    const url = `https://${host}/shop/profile?lang=en&market=us`;
+    const sub = subscriber(host);
+    const marketingFetch = globalThis.fetch;
+    const baselineKey = `cron:alert-baseline:${host}`;
+    const routes: RouteMap = {
+      "/": '<base href="/shop/"><link rel="ucp" href="profile?lang=en&amp;market=us">',
+      "/.well-known/ucp": {
+        body: fixture("ucp-profile", "profile-shopify-2026-08-25.json"),
+        headers: { "content-type": "application/json" },
+      },
+      "/sitemap.xml": fixture("cart-permalink", "sitemap.xml"),
+      "/products/wool-runner": fixture("cart-permalink", "pdp-liquid-product-group.html"),
+      "/products/wool-runner.js": fixture("cart-permalink", "products-wool-runner.js.json"),
+      "/buy/30674260066384:1": { body: "Not found", status: 404 },
+    };
+    const steps = [
+      { status: 404, ucp: 85, headless: 50, cron: "firstScan" },
+      { status: 403, ucp: 100, headless: 63, cron: "inconclusive" },
+      { status: 404, ucp: 85, headless: 50, cron: "quiet" },
+    ] as const;
+
+    for (const [i, step] of steps.entries()) {
+      const historyBefore = sub.history[host];
+      const baselineBefore = sub.kv.get(baselineKey);
+      const calls: string[] = [];
+      const storeFetch = mockFetch({ ...routes, [url]: { body: "Unavailable", status: step.status } }, calls);
+      const discoveryStatuses: number[] = [];
+      globalThis.fetch = async (input, init) => {
+        const response = await storeFetch(input, init);
+        if (String(input) === url) discoveryStatuses.push(response.status);
+        return response;
+      };
+      const scan = await scanStore(host);
+      globalThis.fetch = marketingFetch;
+      const ucp = scan.results.find(({ id }) => id === "ucp-profile")!;
+      const headless = scan.results.find(({ id }) => id === "headless-wiring")!;
+      expect(calls.filter((call) => call.startsWith(`https://${host}/shop/profile`))).toEqual([url]);
+      expect(discoveryStatuses).toEqual([step.status]);
+      expect([ucp.score, headless.score]).toEqual([step.ucp, step.headless]);
+      expect(headless.evidence).toMatchObject({ permalink: { status: 404 } });
+      expect(scan.score.incomplete).toBe(false);
+
+      const outcome = await sub.runScan(scan, `2026-12-${10 + i}`);
+      expect(outcome).toMatchObject({ [step.cron]: 1, alerted: 0, errors: 0 });
+      expect(sub.emails).toEqual([]);
+      const baselineAfter = sub.kv.get(baselineKey);
+      if (step.cron === "firstScan") {
+        expect(baselineAfter).toBeDefined();
+        expect(sub.history[host]?.last_overall).toBe(scan.score.overall);
+      } else {
+        expect(baselineAfter).toBe(baselineBefore);
+        if (step.cron === "inconclusive") expect(sub.history[host]).toBe(historyBefore);
+        else expect(sub.history[host]).toEqual(historyBefore);
+      }
+    }
+  });
 
   it("re-baselines a store that was inconclusive on the first run after a scoring change on its next conclusive scan, without an email", async () => {
     const sub = subscriberBeforeRevision();
+    sub.kv.set("cron:alert-baseline:shop.dev", JSON.stringify({
+      revision: "2026-12-scoring-v2.2",
+      scored: CHECKS.filter(({ severity }) => severity !== "info").map(({ id }) => id).sort(),
+    }));
     // The store rate-limited a critical check.
     expect(await sub.run(40, { "ucp-profile": "rate-limited" })).toMatchObject({ inconclusive: 1 });
     expect(sub.history["shop.dev"]!.last_overall).toBe(59);
 
     expect(await sub.run(95)).toMatchObject({ rebaselined: 1, alerted: 0 });
     expect(sub.history["shop.dev"]!.last_overall).toBe(95);
+    expect(JSON.parse(sub.kv.get("cron:alert-baseline:shop.dev")!).revision).toBe("2026-12-scoring-v2.3");
     expect(sub.emails).toEqual([]);
   });
 
